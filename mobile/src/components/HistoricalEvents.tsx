@@ -1,5 +1,6 @@
+import { randomUUID } from 'expo-crypto';
 import { byMemberName } from '../utils/byMemberName';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { isAxiosError } from 'axios';
 import { apiClient } from '../api/client';
@@ -12,7 +13,7 @@ const types = [
 ] as const;
 type Kind = typeof types[number][0];
 type Debt = { id: string; status?: string; userId: string; principalAmount?: number; amount?: number; reason?: string; balance?: number; first?: number; second?: number; secondRequired?: boolean };
-type Data = { loans: Debt[]; papo: Debt[]; fines: Debt[]; events: { id: string; userId: string; type: string; amount: number; notes?: string; timing?: 'ON_TIME' | 'LATE' | 'UNKNOWN' }[] };
+type Data = { loans: Debt[]; papo: Debt[]; fines: Debt[]; events: { id: string; userId: string; type: string; amount: number; notes?: string | null; manualInterest?: boolean; timing?: 'ON_TIME' | 'LATE' | 'UNKNOWN' }[] };
 const labels: Record<string, string> = {
   LOAN_MISSED: 'Hakurejesha mkopo',
   LOAN_DISBURSEMENT: 'Mkopo uliotolewa', LOAN_REPAYMENT: 'Marejesho ya mtaji wa mkopo', LOAN_INTEREST_REPAYMENT: 'Riba ya mkopo',
@@ -32,12 +33,15 @@ export default function HistoricalEvents({ date, members, hasPapo, refresh }: {
   const [userId, setUserId] = useState('');
   const [debtId, setDebtId] = useState('');
   const [amount, setAmount] = useState('');
+  const [timing, setTiming] = useState<'ON_TIME' | 'LATE'>();
+  const [timingOpen, setTimingOpen] = useState(false);
+  const interestRequestId = useRef<string | null>(null);
   const [reference, setReference] = useState('');
   const [title, setTitle] = useState('');
   const [includeSecond, setIncludeSecond] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [correction, setCorrection] = useState<{ id: string; date: string; amount: string; includeSecond?: boolean; issued: boolean; editAmount: boolean } | null>(null);
+  const [correction, setCorrection] = useState<{ id: string; date: string; amount: string; includeSecond?: boolean; issued: boolean; editAmount: boolean; manualInterest?: boolean } | null>(null);
   const correct = async () => {
     if (busy || !correction || (correction.editAmount && !correction.amount.trim())) return;
     setBusy(true); setMessage('');
@@ -67,14 +71,21 @@ export default function HistoricalEvents({ date, members, hasPapo, refresh }: {
   const debts = pool?.filter(row => row.userId === userId);
   const selected = debts?.find(row => row.id === debtId);
   const interestOnly = kind === 'LOAN_INTEREST';
-  const fixedZero = interestOnly || missed;
+  const fixedZero = missed;
   const numeric = fixedZero ? 0 : Number(amount.replace(',', '.'));
+  const canSave = Boolean(kind && userId && (interestOnly ? timing && numeric > 0 : reference.trim()) &&
+    (fixedZero || amount.trim()) && Number.isFinite(numeric) && numeric >= 0 && (!pool || debtId));
   const save = async () => {
-    if (!kind || !userId || !reference.trim() || (!fixedZero && !amount.trim()) || !Number.isFinite(numeric) || numeric < 0 || (pool && !debtId)) return;
+    if (busy || !canSave) return;
     setBusy(true);
     setMessage('');
     try {
-      await apiClient.post(path, { kind: interestOnly ? 'LOAN_IN' : kind, userId, debtId, amount: numeric, reference, title, includeSecond });
+      if (interestOnly) interestRequestId.current ??= randomUUID();
+      await apiClient.post(path, { kind, userId, debtId, amount: numeric,
+        ...(interestOnly ? { timing, requestId: interestRequestId.current } : { reference, title, includeSecond }),
+      });
+      interestRequestId.current = null;
+      setTiming(undefined); setTimingOpen(false);
       setAmount(''); setReference(''); setDebtId(''); setTitle(''); setIncludeSecond(false);
       const { data: fresh } = await apiClient.get<Data>(path);
       setData(fresh);
@@ -95,7 +106,7 @@ export default function HistoricalEvents({ date, members, hasPapo, refresh }: {
     <Text className="mb-2 font-bold text-white">Mikopo Papo na matukio ya kikao</Text>
     <Text className="mb-3 text-slate-300">Tarehe ya tukio {date}</Text>
     <View className="flex-row flex-wrap gap-2">{types.filter(([type]) => hasPapo || !type.startsWith('PAPO')).map(([type, label]) =>
-      chip(type, label, type === kind, () => { setKind(type); setDebtId(''); setAmount(''); setIncludeSecond(false); }),
+      chip(type, label, type === kind, () => { setKind(type); setDebtId(''); setAmount(''); setIncludeSecond(false); setTiming(undefined); setTimingOpen(false); }),
     )}</View>
     {kind && <View className="mt-3 gap-2">
       <Text className="text-white">Chagua mwanachama</Text>
@@ -109,12 +120,22 @@ export default function HistoricalEvents({ date, members, hasPapo, refresh }: {
       </View>}
       {selected?.balance !== undefined && <Text className="text-white">Salio kabla ya malipo: TZS {selected.balance.toLocaleString()}</Text>}
       {loanPayment && selected && <Text className="text-white">Riba ya kwanza TZS {selected.first ?? 0} · Riba ya pili TZS {selected.second ?? 0} {selected.secondRequired ? '(lazima)' : '(hiari)'}</Text>}
-      {loanPayment && selected && !selected.secondRequired && chip('optional', includeSecond ? 'Ondoa riba ya pili ya hiari' : 'Jumuisha riba ya pili ya hiari', includeSecond, () => setIncludeSecond(!includeSecond))}
+      {kind === 'LOAN_IN' && selected && !selected.secondRequired && chip('optional', includeSecond ? 'Ondoa riba ya pili ya hiari' : 'Jumuisha riba ya pili ya hiari', includeSecond, () => setIncludeSecond(!includeSecond))}
       {missed && <Text className="text-white">Hakuna fedha iliyopokelewa. Salio la mkopo litaendelea kudaiwa.</Text>}
-      {!fixedZero && <FormTextInput accessibilityLabel="Kiasi" placeholder={kind === 'LOAN_IN' ? 'Mtaji uliorejeshwa (0 ikiwa ni riba pekee)' : 'Kiasi (TZS)'} className={input} keyboardType="decimal-pad" value={amount} onChangeText={setAmount} editable={!busy} />}
+      {!fixedZero && <FormTextInput accessibilityLabel="Kiasi" placeholder={interestOnly ? 'Kiasi cha riba kilicholipwa (TZS)' : kind === 'LOAN_IN' ? 'Mtaji uliorejeshwa (0 ikiwa ni riba pekee)' : 'Kiasi (TZS)'} className={input} keyboardType="decimal-pad" value={amount} onChangeText={setAmount} editable={!busy} />}
       {kind === 'EXPENSE' && <FormTextInput accessibilityLabel="Maelezo ya matumizi" placeholder="Maelezo ya matumizi" value={title} className={input} onChangeText={setTitle} editable={!busy} />}
-      <FormTextInput accessibilityLabel="Rejea ya tukio" placeholder="Rejea ya daftari, mfano K45/1" value={reference} className={input} onChangeText={setReference} editable={!busy} />
-      <Pressable accessibilityRole="button" disabled={busy || !userId || !reference.trim() || (!fixedZero && !amount.trim()) || Boolean(pool && !debtId)} onPress={() => void save()} className="self-start rounded-lg bg-teal-700 p-3">
+      {interestOnly ? <View>
+        <Text className="mb-1 text-white">Muda wa malipo</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: timingOpen }} disabled={busy}
+          onPress={() => setTimingOpen(value => !value)} className="rounded-lg border border-slate-400 p-3">
+          <Text className="font-bold text-white">{timing === 'ON_TIME' ? 'Ililipwa kwa wakati' : timing === 'LATE' ? 'Ililipwa kwa kuchelewa' : 'Chagua muda wa malipo'} {timingOpen ? '▴' : '▾'}</Text>
+        </Pressable>
+        {timingOpen && <View className="mt-1 gap-1">
+          {chip('on-time', 'Kwa wakati · Faida ya mwanachama', timing === 'ON_TIME', () => { setTiming('ON_TIME'); setTimingOpen(false); })}
+          {chip('late', 'Kwa kuchelewa · Faida ya kikundi', timing === 'LATE', () => { setTiming('LATE'); setTimingOpen(false); })}
+        </View>}
+      </View> : <FormTextInput accessibilityLabel="Rejea ya tukio"  placeholder="Rejea ya daftari, mfano K45/1" value={reference} className={input} onChangeText={setReference} editable={!busy} />}
+      <Pressable accessibilityRole="button" disabled={busy || !canSave} onPress={() => void save()} className="self-start rounded-lg bg-teal-700 p-3">
         <Text className="font-bold text-white">{busy ? 'Inahifadhi...' : 'Hifadhi tukio'}</Text>
       </Pressable>
     </View>}
@@ -134,7 +155,7 @@ export default function HistoricalEvents({ date, members, hasPapo, refresh }: {
                 const digits = value.replace(/[^0-9]/g, '').slice(0, 8);
                 setCorrection({ ...correction, date: [digits.slice(0, 4), digits.slice(4, 6), digits.slice(6)].filter(Boolean).join('-') });
               }} keyboardType="number-pad" className={input} />
-            {!correction.issued && chip('edit-amount', correction.editAmount ? 'Badili tarehe pekee' : 'Sahihisha kiasi pia', correction.editAmount,
+            {!correction.issued && !correction.manualInterest && chip('edit-amount', correction.editAmount ? 'Badili tarehe pekee' : 'Sahihisha kiasi pia', correction.editAmount,
               () => setCorrection({ ...correction, editAmount: !correction.editAmount }))}
             {correction.editAmount && <FormTextInput accessibilityLabel="Kiasi cha mtaji"  placeholder="Kiasi cha mtaji" value={correction.amount} onChangeText={amount => setCorrection({ ...correction, amount })} keyboardType="decimal-pad" className={input} />}
             {!correction.issued && correction.editAmount && chip('correct-second', correction.includeSecond === undefined ? 'Riba ya pili: kama ilivyorekodiwa' : correction.includeSecond ? 'Riba ya pili: jumuisha' : 'Riba ya pili: usijumuishe', correction.includeSecond === true, () => setCorrection({ ...correction, includeSecond: correction.includeSecond === undefined ? true : correction.includeSecond ? false : undefined }))}
@@ -144,7 +165,7 @@ export default function HistoricalEvents({ date, members, hasPapo, refresh }: {
             </View>
           </View> : <Pressable accessibilityRole="button" disabled={busy} className="mt-1 self-start py-2" onPress={() => setCorrection({
             id: row.id, date, amount: String(row.type === 'LOAN_INTEREST_REPAYMENT' ? 0 : row.amount),
-            issued: row.type === 'LOAN_DISBURSEMENT', editAmount: row.type === 'LOAN_DISBURSEMENT',
+            manualInterest: row.manualInterest, issued: row.type === 'LOAN_DISBURSEMENT', editAmount: row.type === 'LOAN_DISBURSEMENT',
           })}><Text className="font-bold text-teal-300">{row.type === 'LOAN_DISBURSEMENT' ? 'Sahihisha utoaji wa mkopo' : 'Hariri tarehe ya marejesho'}</Text></Pressable>
         )}
       </View>

@@ -27,7 +27,11 @@ export function unpaidInterestInstallments(loan: LoanTerms) {
   }).filter(installment => installment.amount > 0);
 }
 
-export function interestTiming(entry: { interestDueAt: Date | null; createdAt: Date }) {
+export const historicalInterestPrefix = 'historical-loan-interest:';
+
+export function interestTiming(entry: { interestDueAt: Date | null; createdAt: Date; notes?: string | null }) {
+  if (entry.notes?.startsWith(historicalInterestPrefix + 'ON_TIME:')) return 'ON_TIME';
+  if (entry.notes?.startsWith(historicalInterestPrefix + 'LATE:')) return 'LATE';
   if (!entry.interestDueAt) return 'UNKNOWN';
   return entry.createdAt <= entry.interestDueAt ? 'ON_TIME' : 'LATE';
 }

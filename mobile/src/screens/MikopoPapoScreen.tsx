@@ -193,6 +193,7 @@ export default function MikopoPapoScreen() {
   const guarantorRequests = Array.isArray(loansData?.guarantorRequests) ? loansData.guarantorRequests : [];
   const potentialGuarantors = Array.isArray(loansData?.potentialGuarantors) ? loansData.potentialGuarantors : [];
   const topUps = Array.isArray(papoData?.topUps) ? papoData.topUps : [];
+  const [dueMenuOpen, setDueMenuOpen] = useState(false);
   const [duePayment, setDuePayment] = useState<{ id: string; amount: string } | null>(null);
   const [confirmingDue, setConfirmingDue] = useState(false);
   const repayingTopUps = Array.isArray(papoData?.repayingTopUpRequests) ? papoData.repayingTopUpRequests : [];
@@ -306,8 +307,12 @@ export default function MikopoPapoScreen() {
               )}
               {isLeader && (papo.data?.dueTopUps ?? []).length > 0 && (
                 <View className={`p-4 rounded-2xl border mb-4 ${cardClass}`}>
-                  <Text className={`font-extrabold mb-2 ${textMain}`}>Papo zinazodaiwa wiki hii na zilizochelewa</Text>
-                  {papo.data?.dueTopUps?.map(row => (
+                  <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: dueMenuOpen }}
+                    onPress={() => setDueMenuOpen(value => !value)} className="flex-row items-center justify-between gap-2 py-2">
+                    <Text className={`flex-1 font-extrabold ${textMain}`}>Papo zinazodaiwa na zilizochelewa ({papo.data?.dueTopUps?.length ?? 0})</Text>
+                    <Ionicons name={dueMenuOpen ? 'chevron-up' : 'chevron-down'} size={18} color={isDark ? '#e2e8f0' : '#334155'} />
+                  </TouchableOpacity>
+                  {dueMenuOpen && papo.data?.dueTopUps?.map(row => (
                     <View key={row.id} className="border-t border-slate-400/40 py-3">
                       <Text className={`font-bold ${textMain}`}>{row.fullName}</Text>
                       <Text className={textSub}>Tarehe ya mwisho {row.dueDate} · Salio TZS {row.remaining.toLocaleString()}</Text>

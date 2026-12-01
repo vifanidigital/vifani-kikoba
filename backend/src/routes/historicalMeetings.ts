@@ -1,4 +1,4 @@
-import { interestTiming } from '../lib/loanInterest';
+import { historicalInterestPrefix, interestTiming, unpaidInterestInstallments } from '../lib/loanInterest';
 import { currentLoanQuote } from '../lib/loanRepayment';
 import { correctHistoricalLoan, HistoricalConflict, historicalEventInput, historicalTypes, saveHistoricalEvent } from '../lib/historicalEvents';
 import { lockLoanGroup } from './loanQueue';
@@ -123,7 +123,7 @@ router.get('/:date/events', async (req: AuthRequest, res) => {
   const group = await prisma.group.findUnique({ where: { id: groupId }, select: groupFields });
   if (!group || !date || !await canRecordEvents(prisma, groupId, date, group)) return res.status(400).json({ error: 'Tarehe haipo kwenye ratiba.' });
   const [loans, papo, fines, events] = await Promise.all([
-    prisma.loan.findMany({ where: { groupId, disbursedAt: { lt: meetingDayEnd(date) }, status: { in: ['DISBURSED','OVERDUE','PAID','REPAYMENT_PENDING'] } }, select: { id: true, userId: true, principalAmount: true, amountPaid: true, totalRepayable: true, disbursedAt: true, repaymentPlan: true, status: true } }),
+    prisma.loan.findMany({ where: { groupId, disbursedAt: { lt: meetingDayEnd(date) }, status: { in: ['DISBURSED','OVERDUE','PAID','REPAYMENT_PENDING'] } }, select: { id: true, userId: true, principalAmount: true, amountPaid: true, totalRepayable: true, disbursedAt: true, repaymentPlan: true, status: true, repaymentMonths: true } }),
     prisma.papoTopUp.findMany({ where: { groupId, createdAt: { lt: meetingDayEnd(date) }, status: { in: ['ACTIVE','OVERDUE'] } }, select: { id: true, userId: true, principalAmount: true, amountPaid: true, totalPayable: true } }),
     prisma.fineRecord.findMany({ where: { groupId, createdAt: { lt: meetingDayEnd(date) }, isPaid: false }, select: { id: true, userId: true, reason: true, amount: true } }),
     prisma.transaction.findMany({ where: { groupId, createdAt: { gte: date, lt: meetingDayEnd(date) }, type: { in: [...historicalTypes] } }, select: { id: true, userId: true, type: true, amount: true, notes: true, createdAt: true, interestDueAt: true } }),
@@ -133,17 +133,21 @@ router.get('/:date/events', async (req: AuthRequest, res) => {
       const quote = currentLoanQuote(loan, date);
       return { id: loan.id, userId: loan.userId, status: loan.status, principalAmount: loan.principalAmount,
         balance: quote?.dueBalance ?? Math.max(0, loan.totalRepayable - loan.amountPaid),
-        first: quote?.firstInterest ?? 0, second: quote?.secondInterest ?? 0, secondRequired: quote?.secondRequired ?? false };
+        first: quote?.firstInterest ?? unpaidInterestInstallments(loan).reduce((sum, installment) => sum + installment.amount, 0), second: quote?.secondInterest ?? 0, secondRequired: quote?.secondRequired ?? false };
     }),
     papo: papo.map(entry => ({ ...entry, balance: Math.max(0, entry.totalPayable - entry.amountPaid) })),
-    fines, events: events.map(event => ({ ...event, timing: event.type === 'LOAN_INTEREST_REPAYMENT' ? interestTiming(event) : undefined })),
+    fines, events: events.map(event => ({ ...event, notes: event.notes?.startsWith(historicalInterestPrefix) ? null : event.notes,
+      manualInterest: Boolean(event.notes?.startsWith(historicalInterestPrefix)),
+      timing: event.type === 'LOAN_INTEREST_REPAYMENT' ? interestTiming(event) : undefined })),
   });
 });
 
 router.post('/:date/events', async (req: AuthRequest, res) => {
   const date = parseMeetingDate(String(req.params.date));
   const input = historicalEventInput.safeParse(req.body);
-  if (!date || !input.success) return res.status(400).json({ error: 'Weka tukio, mwanachama, kiasi na rejea ya daftari.' });
+  if (!date || !input.success) return res.status(400).json({ error: req.body?.kind === 'LOAN_INTEREST'
+    ? 'Chagua mkopo, weka kiasi halisi na uchague muda wa malipo.'
+    : 'Weka tukio, mwanachama, kiasi na rejea ya daftari.' });
   const groupId = req.user!.groupId;
   try {
     await prisma.$transaction(async tx => {

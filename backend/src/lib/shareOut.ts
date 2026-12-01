@@ -1,7 +1,7 @@
 import { interestTiming } from './loanInterest';
 
 type MemberAmount = { userId: string; amount: number };
-type LoanInterest = MemberAmount & { createdAt: Date; interestDueAt: Date | null };
+type LoanInterest = MemberAmount & { createdAt: Date; interestDueAt: Date | null; notes?: string | null };
 type Debt = { userId: string; status: string; amountPaid: number };
 type ShareOutInput = {
   members: { userId: string; fullName: string; isActive?: boolean }[];

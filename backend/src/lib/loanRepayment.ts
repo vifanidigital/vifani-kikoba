@@ -22,6 +22,8 @@ export type Repayment = {
 export type RepaymentPlan = {
   principalPaid: number;
   firstPaid: boolean;
+  firstInterestCredit?: number;
+  secondInterestCredit?: number;
   secondPaid: boolean;
   latest: Repayment | null;
   history?: Repayment[];
@@ -33,8 +35,8 @@ export function repaymentQuote(principal: number, plan: RepaymentPlan, disbursed
   const principalRemaining = Math.max(0, round(principal - plan.principalPaid));
   const firstDue = calendarLoanDue(disbursedAt, 1);
   const secondDue = calendarLoanDue(disbursedAt, 2);
-  const firstInterest = plan.firstPaid ? 0 : round(principal * loanRate / 100);
-  const secondInterest = plan.secondPaid ? 0 : round(principalRemaining * loanRate / 100);
+  const firstInterest = plan.firstPaid ? 0 : Math.max(0, round(principal * loanRate / 100 - (plan.firstInterestCredit ?? 0)));
+  const secondInterest = plan.secondPaid ? 0 : Math.max(0, round(principalRemaining * loanRate / 100 - (plan.secondInterestCredit ?? 0)));
   const secondRequired = now >= secondDue;
   return { principalRemaining, firstDue, secondDue, firstInterest, secondInterest, secondRequired,
     dueBalance: round(principalRemaining + firstInterest + (secondRequired ? secondInterest : 0)) };

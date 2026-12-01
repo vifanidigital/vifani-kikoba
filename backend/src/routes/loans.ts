@@ -2,7 +2,7 @@ import { fundingInput, fundingOrder, fundingEntry, recordFunding } from '../lib/
 import { calendarLoanDue, currentLoanQuote, blankRepaymentPlan, RepaymentPlan } from '../lib/loanRepayment';
 import loanQueue, { takeLoanTurn, LoanConflict, LoanQueue, lockLoanGroup } from './loanQueue';
 import loanPayments from './loanPayments';
-import { interestTiming, unpaidInterestInstallments } from '../lib/loanInterest';
+import { historicalInterestPrefix, interestTiming, unpaidInterestInstallments } from '../lib/loanInterest';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
@@ -59,7 +59,11 @@ router.get('/', authenticateToken, async (req: AuthRequest, res: Response) => {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: { user: { select: { fullName: true } } },
     }), prisma.transaction.aggregate({
-      where: { groupId, type: 'LOAN_INTEREST_REPAYMENT', interestDueAt: { not: null }, createdAt: { gt: prisma.transaction.fields.interestDueAt } },
+      where: { groupId, type: 'LOAN_INTEREST_REPAYMENT', OR: [
+        { notes: { startsWith: historicalInterestPrefix + 'LATE:' } },
+        { interestDueAt: { not: null }, createdAt: { gt: prisma.transaction.fields.interestDueAt },
+          OR: [{ notes: null }, { notes: { not: { startsWith: historicalInterestPrefix } } }] },
+      ] },
       _sum: { amount: true },
     })]);
     const interestPayments = payments.map(payment => ({
