@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { Group } from '@prisma/client';
 import { z } from 'zod';
 import { lockLoanGroup, LoanConflict } from './loanQueue';
 import { mandatoryPapoBalance, outstandingPapoPrincipal } from '../lib/papoPayment';
@@ -12,6 +14,17 @@ import { authenticateToken, AuthRequest } from '../middlewares/auth';
 const router = Router();
 router.use('/historical-meetings', historicalMeetings);
 const LEADER_ROLES = ['CHAIRPERSON', 'SECRETARY', 'TREASURER'];
+
+const recordingFields = [
+  'shareValue', 'minSharesPerMeeting', 'maxSharesPerMeeting', 'socialFundMin', 'socialFundMax',
+  'hasPapo', 'mandatoryPapoAmount', 'papoMeetingInterest', 'latePenalty', 'absentPenalty',
+  'noSharePenalty', 'noSocialFundPenalty', 'noPapoInterestPenalty', 'lateTopUpPenalty',
+  'lateLoanInterestPenalty', 'disciplinePenalty', 'otherPenalty',
+] as const;
+
+function recordingRulesKey(group: Pick<Group, typeof recordingFields[number]>) {
+  return createHash('sha256').update(JSON.stringify(recordingFields.map(field => group[field]))).digest('hex');
+}
 
 // 1. MUHTASARI WA MFUKO MKUU + MUHTASARI WA KIKAO CHA LEO (DASHBOARD)
 router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response) => {
@@ -333,7 +346,7 @@ router.get('/session-data', authenticateToken, async (req: AuthRequest, res: Res
     });
 
     res.json({
-      cycleInfo: { cycleKey: (group.cycleStartedAt ?? group.createdAt).toISOString(), todayDate: now.toISOString(), currentWeek, totalWeeks, remainingWeeks },
+      cycleInfo: { rulesKey: recordingRulesKey(group), cycleKey: (group.cycleStartedAt ?? group.createdAt).toISOString(), todayDate: now.toISOString(), currentWeek, totalWeeks, remainingWeeks },
       rules: {
         shareValue: group.shareValue,
         minSharesPerMeeting: group.minSharesPerMeeting,
@@ -363,7 +376,7 @@ router.post('/record-meeting', authenticateToken, async (req: AuthRequest, res: 
     const { groupId, role } = req.user!;
     if (!LEADER_ROLES.includes(role)) return res.status(403).json({ error: 'Viongozi pekee.' });
 
-    const sync = z.object({ id: z.string().uuid(), day: z.string(), cycleKey: z.iso.datetime(), expectedRecordId: z.string().uuid().nullable() }).safeParse(req.body.sync);
+    const sync = z.object({ id: z.string().uuid(), day: z.string(), cycleKey: z.iso.datetime(), expectedRecordId: z.string().uuid().nullable(), rulesKey: z.string().regex(/^[a-f0-9]{64}$/).optional(), expectedPapoDue: z.number().min(0).optional() }).safeParse(req.body.sync);
     if (req.body.sync !== undefined && !sync.success) return res.status(400).json({ error: 'Taarifa za usawazishaji si halali.' });
     const submission = sync.success ? sync.data : null;
 
@@ -403,7 +416,7 @@ router.post('/record-meeting', authenticateToken, async (req: AuthRequest, res: 
 
     const recorded = await prisma.$transaction(async (tx) => {
       await lockLoanGroup(tx, groupId);
-      const settings = await tx.group.findUniqueOrThrow({ where: { id: groupId }, select: { cycleClosedAt: true, hasPapo: true, mandatoryPapoAmount: true, papoMeetingInterest: true, cycleStartedAt: true, createdAt: true } });
+      const settings = await tx.group.findUniqueOrThrow({ where: { id: groupId } });
       if (settings.cycleClosedAt) throw new LoanConflict('Mzunguko umefungwa.');
       const membership = await tx.groupMember.findUnique({
         where: { groupId_userId: { groupId, userId: targetUserId } }, select: { isActive: true },
@@ -416,6 +429,9 @@ router.post('/record-meeting', authenticateToken, async (req: AuthRequest, res: 
         }
         const receipt = await tx.transaction.findFirst({ where: { id: submission.id, groupId, userId: targetUserId, type: 'MEETING_SYNC' }, select: { id: true } });
         if (receipt) return true;
+        if (recordingRulesKey(settings) !== (submission.rulesKey ?? recordingRulesKey(group))) {
+          throw new LoanConflict('Viwango vya kikundi vimebadilika. Hakiki kiasi kabla ya kuingiza tena.');
+        }
         const records = await tx.shareRecord.findMany({ where: { groupId, userId: targetUserId, meetingDate: day }, select: { id: true }, take: 2 });
         if (records.length > 1 || (records[0]?.id ?? null) !== submission.expectedRecordId) throw new LoanConflict('Rekodi hiyo imebadilishwa. Hakiki kikao kabla ya kuingiza tena.');
       }
@@ -431,6 +447,9 @@ router.post('/record-meeting', authenticateToken, async (req: AuthRequest, res: 
         ]);
         const capital = (account?.mandatoryBalance || settings.mandatoryPapoAmount) + topUps.reduce((sum, row) => sum + outstandingPapoPrincipal(row), 0);
         const amount = Math.round(capital * settings.papoMeetingInterest / 100);
+        if (submission?.expectedPapoDue !== undefined && amount !== submission.expectedPapoDue) {
+          throw new LoanConflict('Riba ya Papo inayodaiwa imebadilika. Hakiki kiasi kabla ya kuingiza tena.');
+        }
         if (amount > 0) await tx.papoInterestDebt.create({ data: { ...debtKey, amount } });
       }
       await tx.shareRecord.deleteMany({ where: { groupId, userId: targetUserId, meetingDate: day } });

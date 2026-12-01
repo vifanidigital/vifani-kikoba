@@ -230,6 +230,7 @@ export default function KikaoAkibaScreen() {
         markFinesPaid,
       }, {
         day: meetingDateKey(new Date().toISOString()), cycleKey: cycleInfo.cycleKey, expectedRecordId: member?.todayRecord?.id ?? null,
+        rulesKey: cycleInfo.rulesKey, expectedPapoDue: Number(member?.totalPapoInterestDue ?? 0),
       });
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setExpandedMemberId(null);

@@ -10,7 +10,7 @@ export type MeetingInput = {
   papoInterestPaid: number;
   selectedFineKeys: string[];
   markFinesPaid: boolean;
-  sync: { id: string; day: string; cycleKey: string; expectedRecordId: string | null };
+  sync: { id: string; day: string; cycleKey: string; expectedRecordId: string | null; rulesKey?: string; expectedPapoDue?: number };
 };
 type PendingMeeting = { input: MeetingInput; error?: string };
 const MAX_PENDING = 35;
