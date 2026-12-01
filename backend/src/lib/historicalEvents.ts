@@ -3,17 +3,17 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { blankRepaymentPlan, calendarLoanDue, quotePayment, repaymentQuote, RepaymentPlan } from './loanRepayment';
-import { meetingDayEnd } from './meetingCalendar';
+import { localDate, meetingDayEnd } from './meetingCalendar';
 import { papoPayment } from './papoPayment';
 
-const kind = z.enum(['LOAN_OUT','LOAN_IN','PAPO_OUT','PAPO_IN','PAPO_INTEREST','EXPENSE','FINE_PAID']);
+const kind = z.enum(['LOAN_OUT','LOAN_IN','LOAN_MISSED','PAPO_OUT','PAPO_IN','PAPO_INTEREST','EXPENSE','FINE_PAID']);
 export const historicalEventInput = z.object({
   kind, userId: z.string().min(1), debtId: z.string().optional(),
   amount: z.number().min(0).max(1_000_000_000).refine(n => Math.round(n * 100) / 100 === n),
   reference: z.string().trim().min(1).max(100), title: z.string().trim().max(150).optional(), includeSecond: z.boolean().optional(),
 });
 export class HistoricalConflict extends Error {}
-export const historicalTypes = ['LOAN_DISBURSEMENT', 'LOAN_REPAYMENT', 'LOAN_INTEREST_REPAYMENT', 'PAPO_TOPUP_DISBURSEMENT', 'PAPO_TOPUP_REPAYMENT', 'PAPO_TOPUP_INTEREST_REPAYMENT', 'PAPO_INTEREST', 'HISTORICAL_EXPENSE', 'HISTORICAL_FINE'] as const;
+export const historicalTypes = ['LOAN_DISBURSEMENT', 'LOAN_REPAYMENT', 'LOAN_INTEREST_REPAYMENT', 'LOAN_MISSED', 'PAPO_TOPUP_DISBURSEMENT', 'PAPO_TOPUP_REPAYMENT', 'PAPO_TOPUP_INTEREST_REPAYMENT', 'PAPO_INTEREST', 'HISTORICAL_EXPENSE', 'HISTORICAL_FINE'] as const;
 
 export async function saveHistoricalEvent(tx: Prisma.TransactionClient, groupId: string, date: Date, event: z.infer<typeof historicalEventInput>) {
   const { kind, userId, amount, debtId } = event;
@@ -24,10 +24,14 @@ export async function saveHistoricalEvent(tx: Prisma.TransactionClient, groupId:
   const member = await tx.groupMember.findUnique({ where: { groupId_userId: { groupId, userId } } });
   if (!member || member.removedAt) throw new HistoricalConflict('Mwanachama hayupo kwenye kikundi.');
   if (kind.startsWith('PAPO') && !group.hasPapo) throw new HistoricalConflict('Washa Papo kwenye mipangilio ya kikundi.');
-  if (kind !== 'LOAN_IN' && amount <= 0) throw new HistoricalConflict('Weka kiasi kikubwa kuliko sifuri.');
+  if (kind !== 'LOAN_IN' && kind !== 'LOAN_MISSED' && amount <= 0) throw new HistoricalConflict('Weka kiasi kikubwa kuliko sifuri.');
   let first = true;
   async function ledger(type: string, value: number, related?: string, due?: Date) {
     if (value <= 0) return;
+    if (first && kind === 'LOAN_IN') await tx.transaction.updateMany({
+      where: { groupId, userId, interestLoanId: related, type: 'LOAN_MISSED', createdAt: { gte: date, lt: meetingDayEnd(date) } },
+      data: { type: 'HISTORICAL_LOAN_EDIT' },
+    });
     await tx.transaction.create({ data: { ...(first ? { id } : {}), groupId, userId, createdAt: date,
       type, amount: value, notes: event.reference, interestLoanId: related, interestDueAt: due } });
     first = false;
@@ -43,6 +47,14 @@ export async function saveHistoricalEvent(tx: Prisma.TransactionClient, groupId:
       interestRate, totalPayable: Math.round(amount * (100 + interestRate)) / 100,
       status: 'ACTIVE', dueDate: new Date(date.getTime() + group.topUpPapoWeeks * 7 * 86400000) } });
     await ledger('PAPO_TOPUP_DISBURSEMENT', amount);
+  } else if (kind === 'LOAN_MISSED') {
+    if (amount !== 0) throw new HistoricalConflict('Kwa kikao kisicho na malipo, weka sifuri.');
+    const loan = await tx.loan.findFirst({ where: { id: debtId ?? '', groupId, userId, disbursedAt: { lt: meetingDayEnd(date) } } });
+    if (!loan || !['DISBURSED', 'OVERDUE', 'REPAYMENT_PENDING', 'PAID'].includes(loan.status)) throw new HistoricalConflict('Chagua mkopo halali kwa tarehe hii.');
+    const existing = await tx.transaction.findFirst({ where: { groupId, userId, interestLoanId: loan.id, createdAt: { gte: date, lt: meetingDayEnd(date) },
+      type: { in: ['LOAN_MISSED', 'LOAN_REPAYMENT', 'LOAN_INTEREST_REPAYMENT'] } }, select: { id: true } });
+    if (existing) throw new HistoricalConflict('Mkopo huu tayari una taarifa ya marejesho kwa tarehe hiyo.');
+    await tx.transaction.create({ data: { id, groupId, userId, type: 'LOAN_MISSED', amount: 0, createdAt: date, notes: event.reference, interestLoanId: loan.id } });
   } else if (kind === 'LOAN_IN') {
     const loan = await tx.loan.findFirst({ where: { id: debtId ?? '', groupId, userId, disbursedAt: { lt: meetingDayEnd(date) }, status: { in: ['DISBURSED','OVERDUE'] } } });
     if (!loan?.disbursedAt) throw new HistoricalConflict('Chagua mkopo uliotolewa kabla au siku ya kikao hiki.');
@@ -102,7 +114,7 @@ export async function saveHistoricalEvent(tx: Prisma.TransactionClient, groupId:
   }
 }
 
-export async function correctHistoricalLoan(tx: Prisma.TransactionClient, groupId: string, editor: string, id: string, before: Date, after: Date, amount: number, includeSecond?: boolean) {
+export async function correctHistoricalLoan(tx: Prisma.TransactionClient, groupId: string, editor: string, id: string, before: Date, after: Date, amount: number | undefined, includeSecond?: boolean) {
   if (!/^[a-f0-9]{64}$/.test(id)) throw new HistoricalConflict('Tukio hili halikurekodiwa kupitia daftari la nyuma.');
   const ledger = await tx.transaction.findFirst({ where: { id, groupId, createdAt: { gte: before, lt: meetingDayEnd(before) },
     type: { in: ['LOAN_DISBURSEMENT', 'LOAN_REPAYMENT', 'LOAN_INTEREST_REPAYMENT'] } } });
@@ -112,7 +124,7 @@ export async function correctHistoricalLoan(tx: Prisma.TransactionClient, groupI
   const plan = loan.repaymentPlan as RepaymentPlan;
   if (loan.status === 'REPAYMENT_PENDING') throw new HistoricalConflict('Malizia ombi linalosubiri kabla ya kusahihisha rekodi.');
   if (ledger.type === 'LOAN_DISBURSEMENT') {
-    if (amount <= 0) throw new HistoricalConflict('Kiasi cha mkopo lazima kiwe zaidi ya sifuri.');
+    if (amount === undefined || amount <= 0) throw new HistoricalConflict('Kiasi cha mkopo lazima kiwe zaidi ya sifuri.');
     if (loan.amountPaid > 0 || plan.history?.length || plan.latest) throw new HistoricalConflict('Mkopo wenye marejesho unahitaji uhakiki wa daftari kabla ya kubadili kiasi au tarehe ya kutolewa.');
     await tx.loan.update({ where: { id: loan.id }, data: {
       createdAt: after, disbursedAt: after, dueDate: calendarLoanDue(after, 2), nextInterestDue: calendarLoanDue(after, 1),
@@ -121,6 +133,37 @@ export async function correctHistoricalLoan(tx: Prisma.TransactionClient, groupI
     const newId = createHash('sha256').update(JSON.stringify([groupId, after.toISOString(), ledger.notes.toLowerCase()])).digest('hex');
     if (newId !== id && await tx.transaction.findUnique({ where: { id: newId } })) throw new HistoricalConflict('Rejea tayari inatumika kwenye tarehe hiyo.');
     await tx.transaction.update({ where: { id }, data: { id: newId, amount, createdAt: after } });
+  } else if (amount === undefined) {
+    if (loan.disbursedAt >= meetingDayEnd(after)) throw new HistoricalConflict('Tarehe ya malipo isiwe kabla ya mkopo kutolewa.');
+    const history = plan.history ?? [];
+    const index = history.findIndex(payment => payment.id === id && payment.status === 'APPROVED');
+    if (index < 0) throw new HistoricalConflict('Malipo hayapatikani kwenye mpango wa mkopo.');
+    const dateOf = (payment: typeof history[number]) => localDate(new Date(payment.receivedAt ?? payment.requestedAt));
+    const target = localDate(after);
+    const previous = history.slice(0, index).reverse().find(payment => payment.status === 'APPROVED');
+    const next = history.slice(index + 1).find(payment => payment.status === 'APPROVED');
+    if ((previous && dateOf(previous) > target) || (next && dateOf(next) < target)) {
+      throw new HistoricalConflict('Tarehe hiyo inabadilisha mpangilio wa marejesho. Sahihisha tarehe kwa mpangilio wa malipo.');
+    }
+    if (before.getTime() !== after.getTime()) {
+      const newId = createHash('sha256').update(JSON.stringify([groupId, after.toISOString(), ledger.notes.toLowerCase()])).digest('hex');
+      if (await tx.transaction.findUnique({ where: { id: newId } })) throw new HistoricalConflict('Rejea tayari inatumika kwenye tarehe hiyo.');
+      await tx.transaction.updateMany({
+        where: { groupId, userId: loan.userId, id: { not: id }, interestLoanId: loan.id, createdAt: ledger.createdAt, notes: ledger.notes,
+          type: { in: ['LOAN_REPAYMENT', 'LOAN_INTEREST_REPAYMENT'] } },
+        data: { createdAt: after },
+      });
+      await tx.transaction.updateMany({
+        where: { groupId, userId: loan.userId, interestLoanId: loan.id, type: 'LOAN_MISSED', createdAt: { gte: after, lt: meetingDayEnd(after) } },
+        data: { type: 'HISTORICAL_LOAN_EDIT' },
+      });
+      await tx.transaction.update({ where: { id }, data: { id: newId, createdAt: after } });
+      const updated = { ...history[index], id: newId, receivedAt: after.toISOString() };
+      await tx.loan.update({ where: { id: loan.id }, data: {
+        repaymentPlan: { ...plan, latest: plan.latest?.id === id ? updated : plan.latest,
+          history: history.map((payment, i) => i === index ? updated : payment) },
+      } });
+    }
   } else {
     const history = plan.history ?? [];
     const latest = history.at(-1);

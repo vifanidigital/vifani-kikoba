@@ -1,3 +1,4 @@
+import { ensureLateLoanFine } from '../lib/lateLoanFine';
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -60,6 +61,9 @@ router.patch('/:id', async (req: AuthRequest, res) => {
       if (atReceipt.secondRequired && payment.second < atReceipt.secondInterest) {
         throw new LoanConflict('Tarehe ya kupokea imefika muda wa riba ya pili. Kataa ombi hili kwa sababu hiyo ili mkopaji atume ombi lenye riba sahihi.');
       }
+      const group = await tx.group.findUniqueOrThrow({ where: { id: groupId }, select: { lateLoanInterestPenalty: true } });
+      if (payment.first > 0) await ensureLateLoanFine(tx, loan, original.firstDue, receivedAt, group.lateLoanInterestPenalty);
+      if (payment.second > 0 || payment.principal > 0) await ensureLateLoanFine(tx, loan, original.secondDue, receivedAt, group.lateLoanInterestPenalty);
       plan.principalPaid = Math.round((plan.principalPaid + payment.principal) * 100) / 100;
       plan.firstPaid ||= payment.first > 0;
       plan.secondPaid ||= payment.second > 0;
@@ -83,7 +87,7 @@ router.patch('/:id', async (req: AuthRequest, res) => {
       nextInterestDue: cleared ? null : !plan.firstPaid ? quote.firstDue : !plan.secondPaid ? quote.secondDue : null,
       guarantorStatus: cleared && loan.guarantorId ? 'REPAID_NOTIFY' : loan.guarantorStatus,
     } });
-  });
+  }, { timeout: 25000 });
   res.json({ message: input.data.accept ? 'Marejesho yamethibitishwa na salio limesasishwa.' : 'Ombi limekataliwa. Sababu imeonyeshwa kwa mkopaji.' });
 });
 

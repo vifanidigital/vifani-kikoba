@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { automaticLoanFine, ensureLateLoanFine } from '../lib/lateLoanFine';
 import { createHash } from 'node:crypto';
 import type { Group } from '@prisma/client';
 import { z } from 'zod';
@@ -230,7 +232,7 @@ router.get('/meeting-lookup', authenticateToken, async (req: AuthRequest, res: R
     res.json({
       date: localDate(date), week,
       canEdit: role === 'CHAIRPERSON' && !group.cycleClosedAt && date < today &&
-        Boolean(shares.length || fines.some(row => row.createdAt >= date && row.createdAt < window.lt) || (group.historicalMeetingStart && week !== null)),
+        Boolean(shares.length || ledger.some(row => ['LOAN_REPAYMENT', 'LOAN_INTEREST_REPAYMENT', 'LOAN_MISSED'].includes(row.type)) || fines.some(row => row.createdAt >= date && row.createdAt < window.lt) || (group.historicalMeetingStart && week !== null)),
       hasRecords: Boolean(shares.length || fines.length || ledger.length || expenses._count || oldLoans._count || oldPapo._count),
       membersRecorded: new Set(shares.map(row => row.userId)).size,
       shares: shares.reduce((total, row) => total + row.amountPaid, 0),
@@ -319,7 +321,7 @@ router.get('/session-data', authenticateToken, async (req: AuthRequest, res: Res
       const totalPapoInterestDue = group.hasPapo ? Math.round(((mandatoryBal + activeTopUpBal) * (group.papoMeetingInterest || 0)) / 100) : 0;
 
       const userTodayShare = todayShares.find((s) => s.userId === mId);
-      const userTodayFines = todayFines.filter((f) => f.userId === mId);
+      const userTodayFines = todayFines.filter((f) => f.userId === mId && f.category !== automaticLoanFine);
       const userTodayPapoTx = todayTxs.find((tx) => tx.userId === mId && tx.notes === 'Riba ya Papo kikaoni');
       const recordedToday = Boolean(userTodayShare || userTodayFines.length > 0 || userTodayPapoTx);
 
@@ -454,7 +456,21 @@ router.post('/record-meeting', authenticateToken, async (req: AuthRequest, res: 
       }
       await tx.shareRecord.deleteMany({ where: { groupId, userId: targetUserId, meetingDate: day } });
       await tx.transaction.deleteMany({ where: { groupId, userId: targetUserId, type: 'PAPO_INTEREST', notes: 'Riba ya Papo kikaoni', createdAt: day } });
-      await tx.fineRecord.deleteMany({ where: { groupId, userId: targetUserId, createdAt: day } });
+      await tx.fineRecord.deleteMany({ where: { groupId, userId: targetUserId, createdAt: day, category: { not: automaticLoanFine } } });
+      let hasAutomaticLoanFine = false;
+      if (settings.lateLoanInterestPenalty > 0 && day.gte.getTime() === today.getTime()) {
+        const loans = await tx.loan.findMany({ where: {
+          groupId, userId: targetUserId, status: { in: ['DISBURSED', 'OVERDUE'] },
+          repaymentPlan: { not: Prisma.DbNull }, disbursedAt: { not: null },
+        } });
+        for (const loan of loans) {
+          const quote = currentLoanQuote(loan, meetingDate);
+          if (!quote) continue;
+          if (quote.firstInterest > 0 && await ensureLateLoanFine(tx, loan, quote.firstDue, meetingDate, settings.lateLoanInterestPenalty)) hasAutomaticLoanFine = true;
+          if ((quote.principalRemaining > 0 || quote.secondInterest > 0) &&
+              await ensureLateLoanFine(tx, loan, quote.secondDue, meetingDate, settings.lateLoanInterestPenalty)) hasAutomaticLoanFine = true;
+        }
+      }
 
       await tx.shareRecord.create({
         data: { groupId, userId: targetUserId, sharesCount, amountPaid, socialFundPaid, meetingDate },
@@ -467,6 +483,7 @@ router.post('/record-meeting', authenticateToken, async (req: AuthRequest, res: 
       }
 
       for (const fKey of selectedFineKeys) {
+        if (fKey === 'LATE_LOAN_INT' && hasAutomaticLoanFine) continue;
         const fineInfo = fineMap[fKey];
         if (fineInfo && fineInfo.amount > 0) {
           await tx.fineRecord.create({

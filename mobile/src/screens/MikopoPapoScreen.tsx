@@ -193,6 +193,8 @@ export default function MikopoPapoScreen() {
   const guarantorRequests = Array.isArray(loansData?.guarantorRequests) ? loansData.guarantorRequests : [];
   const potentialGuarantors = Array.isArray(loansData?.potentialGuarantors) ? loansData.potentialGuarantors : [];
   const topUps = Array.isArray(papoData?.topUps) ? papoData.topUps : [];
+  const [duePayment, setDuePayment] = useState<{ id: string; amount: string } | null>(null);
+  const [confirmingDue, setConfirmingDue] = useState(false);
   const repayingTopUps = Array.isArray(papoData?.repayingTopUpRequests) ? papoData.repayingTopUpRequests : [];
 
   const monthlyLoanInterest = Math.round(numericLoan * interestRatePct) / 100;
@@ -300,6 +302,51 @@ export default function MikopoPapoScreen() {
                     </View>
 
                   </View>
+                </>
+              )}
+              {isLeader && (papo.data?.dueTopUps ?? []).length > 0 && (
+                <View className={`p-4 rounded-2xl border mb-4 ${cardClass}`}>
+                  <Text className={`font-extrabold mb-2 ${textMain}`}>Papo zinazodaiwa wiki hii na zilizochelewa</Text>
+                  {papo.data?.dueTopUps?.map(row => (
+                    <View key={row.id} className="border-t border-slate-400/40 py-3">
+                      <Text className={`font-bold ${textMain}`}>{row.fullName}</Text>
+                      <Text className={textSub}>Tarehe ya mwisho {row.dueDate} · Salio TZS {row.remaining.toLocaleString()}</Text>
+                      {duePayment?.id === row.id ? (
+                        <View className="mt-2 gap-2">
+                          <FormTextInput accessibilityLabel="Kiasi kilichopokelewa" keyboardType="decimal-pad" value={duePayment.amount}
+                            editable={!confirmingDue} onChangeText={amount => setDuePayment({ id: row.id, amount })}
+                            className={`rounded-lg border border-slate-400 p-2 ${textMain}`} />
+                          <TouchableOpacity disabled={confirmingDue} className="self-start rounded-lg bg-teal-700 px-3 py-2" onPress={() => {
+                            const amount = Number(duePayment.amount.trim().replace(',', '.'));
+                            if (!(amount > 0 && amount <= row.remaining)) {
+                              return Alert.alert('Kiasi si sahihi', 'Ingiza kiasi kilichopokelewa kisichozidi salio.');
+                            }
+                            Alert.alert('Thibitisha Papo', 'Umepokea TZS ' + amount.toLocaleString() + ' kutoka kwa ' + row.fullName + '?', [
+                              { text: 'Ghairi', style: 'cancel' },
+                              { text: 'Thibitisha', onPress: async () => {
+                                setConfirmingDue(true);
+                                try {
+                                  const { data } = await apiClient.post('/papo/confirm-repay-topup/' + row.id, { amount, expectedAmountPaid: row.amountPaid });
+                                  setDuePayment(null);
+                                  await papo.reload();
+                                  Alert.alert('Imehifadhiwa', data.message);
+                                } catch (error: any) {
+                                  Alert.alert('Hitilafu', error.response?.data?.error || 'Malipo hayajathibitishwa.');
+                                } finally { setConfirmingDue(false); }
+                              } },
+                            ]);
+                          }}><Text className="font-bold text-white">Thibitisha malipo</Text></TouchableOpacity>
+                          <TouchableOpacity disabled={confirmingDue} onPress={() => setDuePayment(null)}><Text className={textMain}>Ghairi</Text></TouchableOpacity>
+                        </View>
+                      ) : <TouchableOpacity accessibilityRole="button" disabled={confirmingDue} className="mt-2 self-start flex-row items-center gap-2 rounded-lg bg-teal-700 px-3 py-2"
+                        onPress={() => setDuePayment({ id: row.id, amount: String(row.remaining) })}>
+                        <Ionicons name="checkmark-circle-outline" size={17} color="white" />
+                        <Text className="font-bold text-white">Weka malipo yaliyopokelewa</Text>
+                      </TouchableOpacity>}
+                    </View>
+                  ))}
+                </View>
+              )}
                   {isLeader && repayingTopUps.length > 0 && (
                     <View className="bg-teal-50 border border-teal-300 p-4 rounded-2xl mb-4">
                       <Text className="font-extrabold text-teal-950 text-xs uppercase mb-2">
@@ -323,6 +370,7 @@ export default function MikopoPapoScreen() {
                     </View>
                   )}
 
+              {papoData?.hasPapo && (<>
                   {topUps.some((t: any) => t.status !== 'PENDING') && (
                     <>
                       <Text className={`font-bold text-xs uppercase mb-2 ${textSub}`}>

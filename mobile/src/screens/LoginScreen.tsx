@@ -1,4 +1,4 @@
-import { supportWhatsApp, supportWhatsAppLabel } from '../utils/support';
+import { supportWhatsApp } from '../utils/support';
 import { BIOMETRIC_CREDENTIALS_KEY, getProtectedItem, setProtectedItem, removeProtectedItem } from '../utils/protectedStorage';
 import { FormTextInput, FormScrollView } from '../components/KeyboardForm';
 import { router } from 'expo-router';
@@ -486,7 +486,7 @@ export default function LoginScreen() {
               className="flex-row items-center gap-2 bg-emerald-600 px-4 py-2.5 rounded-full shadow-sm"
             >
               <FontAwesome5 name="whatsapp" size={16} color="#ffffff" />
-              <Text className="text-white font-bold text-xs">Msaada • {supportWhatsAppLabel} wa Haraka</Text>
+              <Text className="text-white font-bold text-xs">Msaada wa Haraka</Text>
             </TouchableOpacity>
 
             <TouchableOpacity

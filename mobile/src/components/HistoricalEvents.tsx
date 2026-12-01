@@ -6,14 +6,15 @@ import { apiClient } from '../api/client';
 import { FormTextInput } from './KeyboardForm';
 
 const types = [
-  ['LOAN_OUT', 'Toa mkopo mkubwa'], ['LOAN_IN', 'Rejesha mkopo mkubwa'], ['LOAN_INTEREST', 'Lipa riba ya mkopo mkubwa'],
+  ['LOAN_OUT', 'Toa mkopo mkubwa'], ['LOAN_IN', 'Rejesha mkopo mkubwa'], ['LOAN_INTEREST', 'Lipa riba ya mkopo mkubwa'], ['LOAN_MISSED', 'Hakurejesha · TZS 0'],
   ['PAPO_OUT', 'Toa Papo ya hiari'], ['PAPO_IN', 'Rejesha Papo ya hiari'], ['PAPO_INTEREST', 'Riba ya Papo'],
   ['FINE_PAID', 'Lipa faini iliyopo'], ['EXPENSE', 'Matumizi ya kikao'],
 ] as const;
 type Kind = typeof types[number][0];
-type Debt = { id: string; userId: string; principalAmount?: number; amount?: number; reason?: string; balance?: number; first?: number; second?: number; secondRequired?: boolean };
+type Debt = { id: string; status?: string; userId: string; principalAmount?: number; amount?: number; reason?: string; balance?: number; first?: number; second?: number; secondRequired?: boolean };
 type Data = { loans: Debt[]; papo: Debt[]; fines: Debt[]; events: { id: string; userId: string; type: string; amount: number; notes?: string; timing?: 'ON_TIME' | 'LATE' | 'UNKNOWN' }[] };
 const labels: Record<string, string> = {
+  LOAN_MISSED: 'Hakurejesha mkopo',
   LOAN_DISBURSEMENT: 'Mkopo uliotolewa', LOAN_REPAYMENT: 'Marejesho ya mtaji wa mkopo', LOAN_INTEREST_REPAYMENT: 'Riba ya mkopo',
   PAPO_TOPUP_DISBURSEMENT: 'Papo iliyotolewa', PAPO_TOPUP_REPAYMENT: 'Marejesho ya mtaji wa Papo',
   PAPO_TOPUP_INTEREST_REPAYMENT: 'Riba ya marejesho ya Papo', PAPO_INTEREST: 'Riba ya Papo', HISTORICAL_EXPENSE: 'Matumizi', HISTORICAL_FINE: 'Malipo ya faini',
@@ -36,13 +37,14 @@ export default function HistoricalEvents({ date, members, hasPapo, refresh }: {
   const [includeSecond, setIncludeSecond] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [correction, setCorrection] = useState<{ id: string; date: string; amount: string; includeSecond?: boolean; issued: boolean } | null>(null);
+  const [correction, setCorrection] = useState<{ id: string; date: string; amount: string; includeSecond?: boolean; issued: boolean; editAmount: boolean } | null>(null);
   const correct = async () => {
-    if (busy || !correction || !correction.amount.trim()) return;
+    if (busy || !correction || (correction.editAmount && !correction.amount.trim())) return;
     setBusy(true); setMessage('');
     try {
       const { data: response } = await apiClient.put(path + '/' + encodeURIComponent(correction.id), {
-        date: correction.date, amount: Number(correction.amount.replace(',', '.')), includeSecond: correction.includeSecond,
+        date: correction.date,
+        ...(correction.editAmount ? { amount: Number(correction.amount.replace(',', '.')), includeSecond: correction.includeSecond } : {}),
       });
       setCorrection(null);
       setMessage(response.message);
@@ -60,13 +62,15 @@ export default function HistoricalEvents({ date, members, hasPapo, refresh }: {
     return () => { active = false; };
   }, [path]);
   const loanPayment = kind === 'LOAN_IN' || kind === 'LOAN_INTEREST';
-  const pool = loanPayment ? data?.loans : kind === 'PAPO_IN' ? data?.papo : kind === 'FINE_PAID' ? data?.fines : undefined;
+  const missed = kind === 'LOAN_MISSED';
+  const pool = missed ? data?.loans : loanPayment ? data?.loans.filter(row => row.status !== 'PAID' && row.status !== 'REPAYMENT_PENDING') : kind === 'PAPO_IN' ? data?.papo : kind === 'FINE_PAID' ? data?.fines : undefined;
   const debts = pool?.filter(row => row.userId === userId);
   const selected = debts?.find(row => row.id === debtId);
   const interestOnly = kind === 'LOAN_INTEREST';
-  const numeric = interestOnly ? 0 : Number(amount.replace(',', '.'));
+  const fixedZero = interestOnly || missed;
+  const numeric = fixedZero ? 0 : Number(amount.replace(',', '.'));
   const save = async () => {
-    if (!kind || !userId || !reference.trim() || (!interestOnly && !amount.trim()) || !Number.isFinite(numeric) || numeric < 0 || (pool && !debtId)) return;
+    if (!kind || !userId || !reference.trim() || (!fixedZero && !amount.trim()) || !Number.isFinite(numeric) || numeric < 0 || (pool && !debtId)) return;
     setBusy(true);
     setMessage('');
     try {
@@ -106,10 +110,11 @@ export default function HistoricalEvents({ date, members, hasPapo, refresh }: {
       {selected?.balance !== undefined && <Text className="text-white">Salio kabla ya malipo: TZS {selected.balance.toLocaleString()}</Text>}
       {loanPayment && selected && <Text className="text-white">Riba ya kwanza TZS {selected.first ?? 0} · Riba ya pili TZS {selected.second ?? 0} {selected.secondRequired ? '(lazima)' : '(hiari)'}</Text>}
       {loanPayment && selected && !selected.secondRequired && chip('optional', includeSecond ? 'Ondoa riba ya pili ya hiari' : 'Jumuisha riba ya pili ya hiari', includeSecond, () => setIncludeSecond(!includeSecond))}
-      {!interestOnly && <FormTextInput accessibilityLabel="Kiasi" placeholder={kind === 'LOAN_IN' ? 'Mtaji uliorejeshwa (0 ikiwa ni riba pekee)' : 'Kiasi (TZS)'} className={input} keyboardType="decimal-pad" value={amount} onChangeText={setAmount} editable={!busy} />}
+      {missed && <Text className="text-white">Hakuna fedha iliyopokelewa. Salio la mkopo litaendelea kudaiwa.</Text>}
+      {!fixedZero && <FormTextInput accessibilityLabel="Kiasi" placeholder={kind === 'LOAN_IN' ? 'Mtaji uliorejeshwa (0 ikiwa ni riba pekee)' : 'Kiasi (TZS)'} className={input} keyboardType="decimal-pad" value={amount} onChangeText={setAmount} editable={!busy} />}
       {kind === 'EXPENSE' && <FormTextInput accessibilityLabel="Maelezo ya matumizi" placeholder="Maelezo ya matumizi" value={title} className={input} onChangeText={setTitle} editable={!busy} />}
       <FormTextInput accessibilityLabel="Rejea ya tukio" placeholder="Rejea ya daftari, mfano K45/1" value={reference} className={input} onChangeText={setReference} editable={!busy} />
-      <Pressable accessibilityRole="button" disabled={busy || !userId || !reference.trim() || (!interestOnly && !amount.trim()) || Boolean(pool && !debtId)} onPress={() => void save()} className="self-start rounded-lg bg-teal-700 p-3">
+      <Pressable accessibilityRole="button" disabled={busy || !userId || !reference.trim() || (!fixedZero && !amount.trim()) || Boolean(pool && !debtId)} onPress={() => void save()} className="self-start rounded-lg bg-teal-700 p-3">
         <Text className="font-bold text-white">{busy ? 'Inahifadhi...' : 'Hifadhi tukio'}</Text>
       </Pressable>
     </View>}
@@ -123,21 +128,24 @@ export default function HistoricalEvents({ date, members, hasPapo, refresh }: {
         {row.timing === 'LATE' && <Text className="text-amber-300">Imechelewa · Faida ya kikundi</Text>}
         {/^[a-f0-9]{64}$/.test(row.id) && ['LOAN_DISBURSEMENT', 'LOAN_REPAYMENT', 'LOAN_INTEREST_REPAYMENT'].includes(row.type) && (
           correction?.id === row.id ? <View className="mt-2 gap-2">
-            <FormTextInput accessibilityLabel="Tarehe ya tukio la mkopo" placeholder="YYYY-MM-DD" value={correction.date}
+            <Text className="text-slate-200">{correction.issued ? 'Tarehe ya kutoa mkopo' : 'Tarehe halisi ya kupokea malipo'}</Text>
+            <FormTextInput accessibilityLabel="Tarehe ya tukio la mkopo" placeholder="YYYY-MM-DD"  value={correction.date}
               onChangeText={value => {
                 const digits = value.replace(/[^0-9]/g, '').slice(0, 8);
                 setCorrection({ ...correction, date: [digits.slice(0, 4), digits.slice(4, 6), digits.slice(6)].filter(Boolean).join('-') });
               }} keyboardType="number-pad" className={input} />
-            <FormTextInput accessibilityLabel="Kiasi cha mtaji" placeholder="Kiasi cha mtaji" value={correction.amount} onChangeText={amount => setCorrection({ ...correction, amount })} keyboardType="decimal-pad" className={input} />
-            {!correction.issued && chip('correct-second', correction.includeSecond === undefined ? 'Riba ya pili: kama ilivyorekodiwa' : correction.includeSecond ? 'Riba ya pili: jumuisha' : 'Riba ya pili: usijumuishe', correction.includeSecond === true, () => setCorrection({ ...correction, includeSecond: correction.includeSecond === undefined ? true : correction.includeSecond ? false : undefined }))}
+            {!correction.issued && chip('edit-amount', correction.editAmount ? 'Badili tarehe pekee' : 'Sahihisha kiasi pia', correction.editAmount,
+              () => setCorrection({ ...correction, editAmount: !correction.editAmount }))}
+            {correction.editAmount && <FormTextInput accessibilityLabel="Kiasi cha mtaji"  placeholder="Kiasi cha mtaji" value={correction.amount} onChangeText={amount => setCorrection({ ...correction, amount })} keyboardType="decimal-pad" className={input} />}
+            {!correction.issued && correction.editAmount && chip('correct-second', correction.includeSecond === undefined ? 'Riba ya pili: kama ilivyorekodiwa' : correction.includeSecond ? 'Riba ya pili: jumuisha' : 'Riba ya pili: usijumuishe', correction.includeSecond === true, () => setCorrection({ ...correction, includeSecond: correction.includeSecond === undefined ? true : correction.includeSecond ? false : undefined }))}
             <View className="flex-row flex-wrap gap-2">
               {chip('save-correction', 'Hifadhi marekebisho', true, () => void correct())}
               {chip('cancel-correction', 'Ghairi', false, () => setCorrection(null))}
             </View>
           </View> : <Pressable accessibilityRole="button" disabled={busy} className="mt-1 self-start py-2" onPress={() => setCorrection({
             id: row.id, date, amount: String(row.type === 'LOAN_INTEREST_REPAYMENT' ? 0 : row.amount),
-            issued: row.type === 'LOAN_DISBURSEMENT',
-          })}><Text className="font-bold text-teal-300">Sahihisha tukio la mkopo</Text></Pressable>
+            issued: row.type === 'LOAN_DISBURSEMENT', editAmount: row.type === 'LOAN_DISBURSEMENT',
+          })}><Text className="font-bold text-teal-300">{row.type === 'LOAN_DISBURSEMENT' ? 'Sahihisha utoaji wa mkopo' : 'Hariri tarehe ya marejesho'}</Text></Pressable>
         )}
       </View>
     ))}

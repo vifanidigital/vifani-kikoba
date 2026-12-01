@@ -33,6 +33,7 @@ export const parsePapo = z.looseObject({
   interestPaymentRequests: z.array(papoInterestDebt.extend({ requestId: z.string(), fullName: z.string() })).optional(),
   fundingQueue: z.array(fundingEntry).optional(),
   repayingTopUpRequests: z.array(record).optional(),
+  dueTopUps: z.array(z.object({ id: z.string(), fullName: z.string(), dueDate: z.string(), remaining: z.number(), amountPaid: z.number() })).optional(),
 }).parse;
 
 export const parseLoans = z.looseObject({

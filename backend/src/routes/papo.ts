@@ -1,4 +1,4 @@
-import { localDate, parseMeetingDate } from '../lib/meetingCalendar';
+import { localDate, meetingWeekday, parseMeetingDate } from '../lib/meetingCalendar';
 import { currentLoanQuote } from '../lib/loanRepayment';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
@@ -13,13 +13,19 @@ import { authenticateToken, AuthRequest } from '../middlewares/auth';
 const router = Router();
 const LEADER_ROLES = ['CHAIRPERSON', 'SECRETARY', 'TREASURER'];
 
+function nextWeekInTanzania(now: Date) {
+  const today = parseMeetingDate(localDate(now))!;
+  const daysSinceMonday = (meetingWeekday(today) + 6) % 7;
+  return new Date(today.getTime() + (7 - daysSinceMonday) * 86400000);
+}
+
 // 1. HALI YA PAPO YA MWANACHAMA + ORODHA YA MAOMBI & MAREJESHO KWA VIONGOZI
 router.get('/status', authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
     const { userId, groupId, role } = req.user!;
     const isLeader = LEADER_ROLES.includes(role);
 
-    const [group, papoAcc, myTopUps, groupPendingTopUps, groupRepayingTopUps, interestDebts, interestPaymentRequests, activeLoans, unpaidFines] = await Promise.all([
+    const [group, papoAcc, myTopUps, groupPendingTopUps, groupRepayingTopUps, interestDebts, interestPaymentRequests, activeLoans, unpaidFines, dueTopUps] = await Promise.all([
       prisma.group.findUnique({ where: { id: groupId } }),
       prisma.papoAccount.findUnique({ where: { userId_groupId: { userId, groupId } } }),
       prisma.papoTopUp.findMany({
@@ -43,6 +49,11 @@ router.get('/status', authenticateToken, async (req: AuthRequest, res: Response)
       }) : Promise.resolve([]),
       prisma.loan.findMany({ where: { groupId, userId, status: { in: ['DISBURSED','OVERDUE','REPAYMENT_PENDING','PENDING'] } } }),
       prisma.fineRecord.aggregate({ where: { groupId, userId, isPaid: false }, _sum: { amount: true } }),
+      isLeader ? prisma.papoTopUp.findMany({
+        where: { groupId, status: { in: ['ACTIVE', 'OVERDUE'] }, dueDate: { lt: nextWeekInTanzania(new Date()) } },
+        orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
+        select: { id: true, dueDate: true, amountPaid: true, totalPayable: true, user: { select: { fullName: true } } },
+      }) : Promise.resolve([]),
     ]);
 
     if (!group) return res.status(404).json({ error: 'Kikoba hakijapatikana.' });
@@ -111,6 +122,10 @@ router.get('/status', authenticateToken, async (req: AuthRequest, res: Response)
       topUps: formattedTopUps,
       fundingQueue: groupPendingTopUps.map(fundingEntry),
       repayingTopUpRequests: groupRepayingTopUps,
+      dueTopUps: dueTopUps.flatMap(row => {
+        const remaining = Math.round((row.totalPayable - row.amountPaid) * 100) / 100;
+        return row.dueDate && remaining > 0 ? [{ id: row.id, fullName: row.user.fullName, dueDate: localDate(row.dueDate), remaining, amountPaid: row.amountPaid }] : [];
+      }),
     });
   } catch {
     res.status(500).json({ error: 'Imeshindikana kupakia taarifa za Papo.' });
@@ -219,24 +234,33 @@ router.post('/confirm-repay-topup/:id', authenticateToken, async (req: AuthReque
   const { groupId, role } = req.user!;
   if (!LEADER_ROLES.includes(role)) return res.status(403).json({ error: 'Viongozi pekee wanaweza kuthibitisha marejesho.' });
   const id = String(req.params.id);
+  const direct = req.body?.expectedAmountPaid !== undefined;
+  const manual = z.object({ amount: z.number().positive(), expectedAmountPaid: z.number().nonnegative() }).safeParse(req.body);
+  if (direct && !manual.success) return res.status(400).json({ error: 'Weka kiasi halali cha malipo.' });
   await prisma.$transaction(async tx => {
     await lockLoanGroup(tx, groupId);
-    const entry = await tx.papoTopUp.findFirst({ where: { id, groupId, status: 'REPAYMENT_PENDING' } });
-    if (!entry) throw new LoanConflict('Hakuna ombi linalosubiri uthibitisho.');
+    const now = new Date();
+    const entry = await tx.papoTopUp.findFirst({ where: { id, groupId, ...(direct
+      ? { status: { in: ['ACTIVE', 'OVERDUE'] }, dueDate: { lt: nextWeekInTanzania(now) } }
+      : { status: 'REPAYMENT_PENDING' }) } });
+    if (!entry) throw new LoanConflict('Papo haipo kwenye orodha hii au tayari imeshughulikiwa.');
+    if (direct && (!manual.success || manual.data.expectedAmountPaid !== entry.amountPaid)) {
+      throw new LoanConflict('Salio limebadilika. Pakia upya kabla ya kuthibitisha.');
+    }
     const request = entry.repaymentRequest as { id: string; amount: number } | null;
     if (request && request.id !== req.body?.requestId) throw new LoanConflict('Ombi limebadilika. Pakia tena kwanza.');
-    const amount = request?.amount ?? Math.round((entry.totalPayable - entry.amountPaid) * 100) / 100;
+    const amount = direct && manual.success ? manual.data.amount : request?.amount ?? Math.round((entry.totalPayable - entry.amountPaid) * 100) / 100;
     const payment = papoPayment(entry, amount);
     if (!payment) throw new LoanConflict('Kiasi cha ombi si halali.');
     const result = await tx.papoTopUp.updateMany({
-      where: { id, status: 'REPAYMENT_PENDING', amountPaid: entry.amountPaid },
+      where: { id, groupId, status: entry.status, amountPaid: entry.amountPaid },
       data: { amountPaid: payment.totalPaid, repaymentRequest: Prisma.DbNull, feedback: 'Marejesho yamethibitishwa.',
-        status: payment.remaining === 0 ? 'PAID' : entry.dueDate && entry.dueDate < new Date() ? 'OVERDUE' : 'ACTIVE' },
+        status: payment.remaining === 0 ? 'PAID' : entry.dueDate && localDate(entry.dueDate) < localDate(now) ? 'OVERDUE' : 'ACTIVE' },
     });
     if (!result.count) throw new LoanConflict('Ombi tayari limebadilika.');
     if (payment.principal > 0) await tx.transaction.create({ data: { groupId, userId: entry.userId, type: 'PAPO_TOPUP_REPAYMENT', amount: payment.principal, notes: id } });
     if (payment.interest > 0) await tx.transaction.create({ data: { groupId, userId: entry.userId, type: 'PAPO_TOPUP_INTEREST_REPAYMENT', amount: payment.interest, notes: id } });
-  });
+  }, { timeout: 25000 });
   res.json({ message: 'Marejesho yamethibitishwa na salio la Papo limesasishwa.' });
 });
 
