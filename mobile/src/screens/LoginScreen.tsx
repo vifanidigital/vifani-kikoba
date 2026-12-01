@@ -1,3 +1,4 @@
+import { supportWhatsApp, supportWhatsAppLabel } from '../utils/support';
 import { BIOMETRIC_CREDENTIALS_KEY, getProtectedItem, setProtectedItem, removeProtectedItem } from '../utils/protectedStorage';
 import { FormTextInput, FormScrollView } from '../components/KeyboardForm';
 import { router } from 'expo-router';
@@ -214,8 +215,7 @@ export default function LoginScreen() {
   };
 
   const openSupportWhatsApp = () => {
-    const message = encodeURIComponent('Habari Vifani Digital, nahitaji msaada kuhusu mfumo wa Vifani Jamii.');
-    Linking.openURL(`https://wa.me/?text=${message}`).catch(() =>
+    Linking.openURL(supportWhatsApp).catch(() =>
       Alert.alert('Msaada', 'Imeshindwa kufungua WhatsApp kwenye simu hii.')
     );
   };
@@ -486,7 +486,7 @@ export default function LoginScreen() {
               className="flex-row items-center gap-2 bg-emerald-600 px-4 py-2.5 rounded-full shadow-sm"
             >
               <FontAwesome5 name="whatsapp" size={16} color="#ffffff" />
-              <Text className="text-white font-bold text-xs">Msaada wa Haraka</Text>
+              <Text className="text-white font-bold text-xs">Msaada • {supportWhatsAppLabel} wa Haraka</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -524,7 +524,7 @@ export default function LoginScreen() {
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  onPress={() => openSocialLink('https://whatsapp.com')}
+                  onPress={openSupportWhatsApp}
                   className="w-10 h-10 bg-slate-800 border border-slate-700 rounded-full items-center justify-center"
                 >
                   <FontAwesome5 name="whatsapp" size={17} color="#10b981" />

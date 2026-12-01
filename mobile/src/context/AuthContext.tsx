@@ -1,4 +1,6 @@
-import React, { createContext, useState, useEffect, useContext } from 'react';
+import React, { createContext, useState, useEffect, useContext, useCallback } from 'react';
+import { AppState } from 'react-native';
+import { ACTIVITY_KEY, INACTIVITY_MS, lastActivityAt, beginActivitySession } from '../utils/sessionActivity';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiClient } from '../api/client';
 import { clearCachedData } from '../utils/cache';
@@ -68,15 +70,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const loadSession = async () => {
       try {
         await clearLegacySensitiveStorage().catch(() => {});
-        const [savedToken, savedUser, savedGroup, savedRole, savedMemberships] = await Promise.all([
+        const [savedToken, savedUser, savedGroup, savedRole, savedMemberships, savedActivity] = await Promise.all([
           getProtectedItem(SESSION_TOKEN_KEY),
           AsyncStorage.getItem('vifani_user'),
           AsyncStorage.getItem('vifani_group'),
           AsyncStorage.getItem('vifani_role'),
           AsyncStorage.getItem('vifani_memberships'),
+          AsyncStorage.getItem(ACTIVITY_KEY),
         ]);
 
+        if (savedToken && savedActivity && Date.now() - Number(savedActivity) >= INACTIVITY_MS) {
+          await removeProtectedItem(SESSION_TOKEN_KEY);
+          return;
+        }
         if (savedToken && savedUser && savedGroup) {
+          beginActivitySession();
           const restoredUser: User = JSON.parse(savedUser);
           const restoredGroup: Group = JSON.parse(savedGroup);
           const restoredMemberships = savedMemberships ? JSON.parse(savedMemberships) : [];
@@ -113,12 +121,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ['vifani_group', JSON.stringify(activeGroup)],
         ['vifani_role', activeRole],
         ['vifani_memberships', JSON.stringify(userMemberships)],
+        [ACTIVITY_KEY, String(Date.now())],
       ]);
       await setProtectedItem(SESSION_TOKEN_KEY, newToken);
     } catch {
       throw new Error('Akaunti imethibitishwa, lakini simu imeshindwa kuhifadhi kipindi cha kuingia.');
     }
 
+    beginActivitySession();
     setToken(newToken);
     setUser(newUser);
     setGroup(activeGroup);
@@ -155,22 +165,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setNeedsGroupSelection(false);
   };
 
-  const signOut = async () => {
-    await removeProtectedItem(SESSION_TOKEN_KEY);
-    clearCachedData();
-    await AsyncStorage.multiRemove([
-      'vifani_user',
-      'vifani_group',
-      'vifani_role',
-      'vifani_memberships',
-    ]);
+  const signOut = useCallback(async () => {
     setToken(null);
     setUser(null);
     setGroup(null);
     setRole(null);
     setMemberships([]);
     setNeedsGroupSelection(false);
-  };
+    clearCachedData();
+    await Promise.allSettled([
+      removeProtectedItem(SESSION_TOKEN_KEY),
+      AsyncStorage.multiRemove(['vifani_user', 'vifani_group', 'vifani_role', 'vifani_memberships']),
+    ]);
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    let lastWritten = 0;
+    const check = () => {
+      const last = lastActivityAt();
+      if (Date.now() - last >= INACTIVITY_MS) {
+        void signOut();
+      } else if (last !== lastWritten) {
+        lastWritten = last;
+        void AsyncStorage.setItem(ACTIVITY_KEY, String(last)).catch(() => {});
+      }
+    };
+    const timer = setInterval(check, 1000);
+    const subscription = AppState.addEventListener('change', check);
+    return () => { clearInterval(timer); subscription.remove(); };
+  }, [token, signOut]);
 
   return (
     <AuthContext.Provider

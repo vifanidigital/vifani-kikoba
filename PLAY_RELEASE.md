@@ -6,6 +6,13 @@
 - Jaza Financial features declaration. Kagua uainishaji wa mikopo ya kikundi na masharti ya Papo. Google Play ina masharti maalum kwa mikopo binafsi, ikiwemo kutokuwa na sharti la marejesho kamili ndani ya siku 60 au chini. Hakiki masharti, vibali na maelezo ya duka kabla ya kuwasilisha toleo.
 - Kagua saini na akaunti ya EAS/Play Console, ruhusa za Android, majaribio ya ndani kwenye simu halisi na masharti ya majaribio ya aina ya akaunti ya Play Console.
 
+## Majaribio ya toleo la Android
+
+- Namba ya kifurushi ni `com.dicksonem.mobile`. Tumia profaili ya production kutoa AAB na uiweke kwenye internal testing ya Play Console.
+- Kwenye build iliyosakinishwa, jaribu nembo na splash screen, kiungo cha msaada wa WhatsApp, na kurudi kwenye ukurasa wa kuingia baada ya dakika 10 bila matumizi. Jaribu pia kutoka kwenye app na kuirudia baada ya muda huo.
+- Pakua kikao mara moja ukiwa mtandaoni. Zima data, hifadhi rekodi ya majaribio, funga na ufungue app, washa data kisha hakiki tarehe na salio. Jaribu rekodi iliyohaririwa kutoka kifaa kingine. Foleni ya simu inahifadhi rekodi za Kikao na Akiba, na migongano ihakikiwe kabla ya kuingiza tena.
+- Eleza jinsi taarifa zilizohifadhiwa kwenye kifaa kwa matumizi ya offline zinavyolindwa kwenye sera ya faragha. Jaribu kurejesha akaunti na kutambua taarifa zinazosubiri usawazishaji.
+
 ## Usalama wa uzalishaji
 
 - Weka JWT_SECRET ndefu ya bahati nasibu kwenye Render na tumia CORS_ALLOWED_ORIGINS kwa tovuti zilizoidhinishwa. App ya simu hutumia HTTPS.

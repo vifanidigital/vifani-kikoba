@@ -238,9 +238,6 @@ export default function MikopoPapoScreen() {
           {panel.data != null && <>
           {activeTab === 'PAPO' ? (
             <>
-              {papo.data && (papo.data.hasPapo || !!papo.data.fundingQueue?.length) && (
-                <FundingQueuePanel key={scope + 'papo-funding'} rows={papo.data.fundingQueue ?? []} leader={isLeader} kind="PAPO" reload={papo.reload} />
-              )}
               {!papoData?.hasPapo ? (
                 <View className={`p-6 rounded-2xl items-center border ${cardClass}`}>
                   <Ionicons name="information-circle-outline" size={36} color="#64748b" />
@@ -252,6 +249,22 @@ export default function MikopoPapoScreen() {
               ) : (
                 <>
                   <View className={`p-5 rounded-2xl border shadow-sm mb-4 ${cardClass}`}>
+                    {papoData?.allowTopUpPapo && (
+                      <TouchableOpacity
+                        onPress={() => setShowTopUpModal(true)}
+                        disabled={remainingTopUpCap <= 0}
+                        className={`p-3.5 rounded-xl items-center mb-4 flex-row justify-center gap-2 ${
+                          remainingTopUpCap <= 0 ? 'bg-slate-400' : 'bg-teal-700'
+                        }`}
+                      >
+                        <Ionicons name="add-circle-outline" size={20} color="#fff" />
+                        <Text className="text-white font-bold text-xs">
+                          {remainingTopUpCap <= 0
+                            ? 'Umefikia Ukomo wa Papo Hiari'
+                            : `Omba Papo ya Hiari (Baki: TZS ${remainingTopUpCap.toLocaleString()})`}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                     <View className="flex-row justify-between items-center mb-2">
                       <Text className={`text-xs font-bold uppercase ${textSub}`}>Muhtasari Wako wa Papo</Text>
                       <View className="bg-teal-600/15 px-2.5 py-1 rounded-full">
@@ -286,22 +299,6 @@ export default function MikopoPapoScreen() {
                       </Text>
                     </View>
 
-                    {papoData?.allowTopUpPapo && (
-                      <TouchableOpacity
-                        onPress={() => setShowTopUpModal(true)}
-                        disabled={remainingTopUpCap <= 0}
-                        className={`p-3.5 rounded-xl items-center mt-4 flex-row justify-center gap-2 ${
-                          remainingTopUpCap <= 0 ? 'bg-slate-400' : 'bg-teal-700'
-                        }`}
-                      >
-                        <Ionicons name="add-circle-outline" size={20} color="#fff" />
-                        <Text className="text-white font-bold text-xs">
-                          {remainingTopUpCap <= 0
-                            ? 'Umefikia Ukomo wa Papo Hiari'
-                            : `Omba Papo ya Hiari (Baki: TZS ${remainingTopUpCap.toLocaleString()})`}
-                        </Text>
-                      </TouchableOpacity>
-                    )}
                   </View>
                   {isLeader && repayingTopUps.length > 0 && (
                     <View className="bg-teal-50 border border-teal-300 p-4 rounded-2xl mb-4">
@@ -380,15 +377,28 @@ export default function MikopoPapoScreen() {
                   )}
                 </>
               )}
+              {papo.data && (papo.data.hasPapo || !!papo.data.fundingQueue?.length) && (
+                <FundingQueuePanel key={scope + 'papo-funding'} rows={papo.data.fundingQueue ?? []} leader={isLeader} kind="PAPO" reload={papo.reload} />
+              )}
               <PapoInterestDebts key={scope} debts={papo.data?.interestDebts ?? []}
                 requests={isLeader ? papo.data?.interestPaymentRequests ?? [] : []}
                 interestTotal={papo.data?.interestDebtTotal} totalDebt={papo.data?.totalDebt} reload={papo.reload} />
             </>
           ) : (
             <>
-              <FundingQueuePanel key={scope + 'loan-funding'} rows={loans.data?.fundingQueue ?? []} leader={isLeader} kind="LOANS" reload={loans.reload} />
-              <LoanQueuePanel key={scope} data={queue.data} userId={user?.id} chair={role === 'CHAIRPERSON'} reload={queue.reload} error={queue.error} />
               <View className="bg-slate-900 p-5 rounded-3xl border border-slate-800 shadow-lg mb-4">
+                <TouchableOpacity
+                  onPress={() => setShowLoanModal(true)}
+                  disabled={effectiveMaxLoan <= 0 || !canApply}
+                  className={`p-3.5 rounded-xl items-center mb-4 flex-row justify-center gap-2 ${
+                    effectiveMaxLoan <= 0 || !canApply ? 'bg-slate-700' : 'bg-teal-600'
+                  }`}
+                >
+                  <Ionicons name="cash-outline" size={20} color="#fff" />
+                  <Text className="text-white font-bold text-sm">
+                    {effectiveMaxLoan <= 0 ? 'Ongeza Hisa Ili Kukopa' : canApply ? 'Omba Mkopo Mkubwa' : 'Subiri zamu yako ya mkopo'}
+                  </Text>
+                </TouchableOpacity>
                 <View className="flex-row justify-between items-center mb-1">
                   <Text className="text-slate-400 text-xs font-bold uppercase">Ukomo Wako wa Mkopo</Text>
                   <View className="bg-emerald-500/20 px-2.5 py-1 rounded-full">
@@ -411,20 +421,10 @@ export default function MikopoPapoScreen() {
                   </Text>
                 </View>
 
-                <TouchableOpacity
-                  onPress={() => setShowLoanModal(true)}
-                  disabled={effectiveMaxLoan <= 0 || !canApply}
-                  className={`p-3.5 rounded-xl items-center mt-4 flex-row justify-center gap-2 ${
-                    effectiveMaxLoan <= 0 || !canApply ? 'bg-slate-700' : 'bg-teal-600'
-                  }`}
-                >
-                  <Ionicons name="cash-outline" size={20} color="#fff" />
-                  <Text className="text-white font-bold text-sm">
-                    {effectiveMaxLoan <= 0 ? 'Ongeza Hisa Ili Kukopa' : canApply ? 'Omba Mkopo Mkubwa' : 'Subiri zamu yako ya mkopo'}
-                  </Text>
-                </TouchableOpacity>
               </View>
 
+              <FundingQueuePanel key={scope + 'loan-funding'} rows={loans.data?.fundingQueue ?? []} leader={isLeader} kind="LOANS" reload={loans.reload} />
+              <LoanQueuePanel key={scope} data={queue.data} userId={user?.id} chair={role === 'CHAIRPERSON'} reload={queue.reload} error={queue.error} />
               {loans.data?.guarantorRepaidNotices?.map(item => (
                 <View key={item.id} className="mb-3 rounded-xl bg-teal-50 p-3">
                   <Text className="text-teal-900">{item.name} amekamilisha mkopo ulioudhamini.</Text>

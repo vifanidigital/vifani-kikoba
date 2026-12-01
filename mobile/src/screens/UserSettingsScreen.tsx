@@ -1,3 +1,5 @@
+import { clearMeetingSnapshot } from '../utils/offlineMeetings';
+import { supportWhatsApp } from '../utils/support';
 import { clearCachedData } from '../utils/cache';
 import { BIOMETRIC_CREDENTIALS_KEY, getProtectedItem, setProtectedItem, removeProtectedItem } from '../utils/protectedStorage';
 import { FormTextInput, FormScrollView } from '../components/KeyboardForm';
@@ -161,6 +163,11 @@ export default function UserSettingsScreen() {
   const handleClearCache = async () => {
     try {
       clearCachedData();
+      if (user?.id) {
+        const scopes = new Set(memberships.map(m => m.groupId + '_' + user.id + '_' + m.role));
+        if (group?.id && role) scopes.add(group.id + '_' + user.id + '_' + role);
+        await Promise.all([...scopes].map(clearMeetingSnapshot));
+      }
       const allKeys = await AsyncStorage.getAllKeys();
       const cacheKeys = allKeys.filter(
         (k) =>
@@ -173,9 +180,9 @@ export default function UserSettingsScreen() {
       if (cacheKeys.length > 0) {
         await AsyncStorage.multiRemove(cacheKeys);
       }
-      Alert.alert('Imekamilika', 'Kumbukumbu zote za muda (Cache) zimesafishwa kikamilifu.');
+      Alert.alert('Imekamilika', 'Kumbukumbu za muda zimesafishwa. Rekodi zinazosubiri kutumwa zipo kwenye foleni.');
     } catch {
-      Alert.alert('Imekamilika', 'Cache imesafishwa.');
+      Alert.alert('Hitilafu', 'Baadhi ya kumbukumbu hazijasafishwa. Jaribu tena.');
     }
   };
 
@@ -431,11 +438,7 @@ export default function UserSettingsScreen() {
 
             <TouchableOpacity
               onPress={() =>
-                Linking.openURL(
-                  `https://wa.me/?text=${encodeURIComponent(
-                    'Habari Vifani Digital, nahitaji msaada kwenye app ya Vifani Jamii.'
-                  )}`
-                ).catch(() => Alert.alert('Msaada', 'WhatsApp haipatikani kwenye simu hii.'))
+                Linking.openURL(supportWhatsApp).catch(() => Alert.alert('Msaada', 'WhatsApp haipatikani kwenye simu hii.'))
               }
               className="flex-row items-center justify-between py-3 border-t border-slate-200/20"
             >

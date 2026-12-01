@@ -1,7 +1,11 @@
 import type { ComponentProps, PropsWithChildren } from 'react';
 import { ScrollView, TextInput } from 'react-native';
 
-export const FormTextInput = TextInput;
+import { noteActivity } from '../utils/sessionActivity';
+
+export function FormTextInput({ onChangeText, ...props }: ComponentProps<typeof TextInput>) {
+  return <TextInput {...props} onChangeText={text => { noteActivity(); onChangeText?.(text); }} />;
+}
 
 export function FormKeyboardProvider({ children }: PropsWithChildren) {
   return <>{children}</>;

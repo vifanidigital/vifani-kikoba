@@ -25,13 +25,16 @@ import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { getCachedData, setCachedData } from '../utils/cache';
+import { discardMeeting, loadMeetingSnapshot, pendingMeetings, queueMeeting, saveMeetingSnapshot, subscribeMeetings } from '../utils/offlineMeetings';
 
 export default function KikaoAkibaScreen() {
   const insets = useSafeAreaInsets();
-  const { user, role, group: activeGroup } = useAuth();
+  const { user, role, token, group: activeGroup } = useAuth();
   const { isDark } = useTheme();
   const isLeader = role === 'CHAIRPERSON' || role === 'SECRETARY' || role === 'TREASURER';
 
+  const scope = activeGroup?.id && user?.id && role ? activeGroup.id + '_' + user.id + '_' + role : '';
+  const [queued, setQueued] = useState<Awaited<ReturnType<typeof pendingMeetings>>>([]);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState(false);
   const requestVersion = useRef(0);
@@ -69,13 +72,15 @@ export default function KikaoAkibaScreen() {
     setSyncError(false);
     const cacheKey = `session_${activeGroup?.id}_${user?.id || 'u'}_${role || 'M'}`;
 
-    const cached = await getCachedData<any>(cacheKey);
+    const cached = await getCachedData<any>(cacheKey) ?? (scope ? await loadMeetingSnapshot<any>(scope) : null);
     if (version !== requestVersion.current) return;
     if (cached) {
       setCycleInfo(cached.cycleInfo || null);
       setRules(cached.rules || null);
       setMyHistory(cached.myHistory || null);
-      setMembers(Array.isArray(cached.members) ? cached.members : []);
+      const sameDay = meetingDateKey(cached.cycleInfo?.todayDate) === meetingDateKey(new Date().toISOString());
+      setMembers(Array.isArray(cached.members) ? cached.members.map((row: any) =>
+        sameDay ? row : { ...row, recordedToday: false, todayRecord: null }) : []);
     }
 
     try {
@@ -92,6 +97,7 @@ export default function KikaoAkibaScreen() {
       setMyHistory(fresh.myHistory);
       setMembers(fresh.members);
       await setCachedData(cacheKey, fresh);
+      if (scope) void saveMeetingSnapshot(scope, fresh).catch(() => {});
     } catch {
       if (version === requestVersion.current && (cached?.members?.length > 0 || cached?.myHistory?.shares?.length > 0 || cached?.myHistory?.fines?.length > 0 || cached?.myHistory?.papoInterestTxs?.length > 0)) setSyncError(true);
     } finally {
@@ -100,11 +106,30 @@ export default function KikaoAkibaScreen() {
         setRefreshing(false);
       }
     }
-  }, [activeGroup?.id, user?.id, role]);
+  }, [activeGroup?.id, user?.id, role, scope]);
 
   useFocusEffect(useCallback(() => {
     void loadSession();
   }, [loadSession]));
+
+  useEffect(() => {
+    if (!scope || !isLeader) return;
+    let active = true;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const reloadQueue = () => void pendingMeetings(scope).then(rows => {
+      if (active) setQueued(rows);
+    }).catch(() => {});
+    reloadQueue();
+    const unsubscribe = subscribeMeetings((changed, synced) => {
+      if (changed !== scope) return;
+      reloadQueue();
+      if (synced) {
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(() => void loadSession(), 500);
+      }
+    });
+    return () => { active = false; unsubscribe(); clearTimeout(refreshTimer); };
+  }, [scope, isLeader, loadSession]);
 
   const handleSelectMemberCard = (member: any) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -194,19 +219,22 @@ export default function KikaoAkibaScreen() {
     }
     setSubmitting(true);
     try {
-      const res = await apiClient.post('/shares/record-meeting', {
+      if (!scope || !token || !cycleInfo?.cycleKey) throw new Error('Fungua kikao ukiwa na intaneti mara moja ili kupakua taarifa za mzunguko.');
+      const member = members.find(row => row.userId === targetUserId);
+      await queueMeeting(scope, {
         targetUserId,
         sharesCount: numericShares,
         socialFundPaid: effectiveSocial,
         papoInterestPaid: effectivePapo,
         selectedFineKeys,
-        markFinesPaid });
-      Alert.alert('Imefanikiwa', res.data?.message);
+        markFinesPaid,
+      }, {
+        day: meetingDateKey(new Date().toISOString()), cycleKey: cycleInfo.cycleKey, expectedRecordId: member?.todayRecord?.id ?? null,
+      });
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setExpandedMemberId(null);
-      loadSession();
     } catch (error: any) {
-      Alert.alert('Hitilafu', error.response?.data?.error || 'Imeshindikana kurekodi muamala.');
+      Alert.alert('Hitilafu', error.response?.data?.error || error.message || 'Imeshindikana kurekodi muamala.');
     } finally {
       setSubmitting(false);
     }
@@ -305,6 +333,19 @@ export default function KikaoAkibaScreen() {
           />
         }
       >
+        {isLeader && queued.length > 0 && <View className={'mb-4 rounded-2xl border p-4 ' + cardClass}>
+          <Text className={'font-bold ' + textMain}>Rekodi kwenye simu ({queued.length})</Text>
+          {queued.map(({ input, error }) => <View key={input.sync.id} className="mt-2">
+            <Text className={textMain}>{members.find(row => row.userId === input.targetUserId)?.fullName ?? 'Mwanachama'} · {input.sync.day}</Text>
+            <Text className={error ? 'text-rose-600' : textSub}>{error ?? 'Inasubiri intaneti ili kutumwa.'}</Text>
+            {error && <TouchableOpacity accessibilityRole="button" className="self-start py-2" onPress={() => Alert.alert(
+              'Ondoa rekodi kwenye simu?', 'Angalia kikao kabla ya kuingiza rekodi upya.',
+              [{ text: 'Ghairi', style: 'cancel' }, { text: 'Ondoa', style: 'destructive', onPress: () => {
+                void discardMeeting(scope, input.sync.id).catch(() => Alert.alert('Hitilafu', 'Rekodi haikuondolewa.'));
+              } }],
+            )}><Text className={textMain}>Ondoa kwenye foleni</Text></TouchableOpacity>}
+          </View>)}
+        </View>}
         <MeetingLookup refresh={loadSession} key={'meeting-lookup-' + (activeGroup?.id ?? '')} />
         {role === 'CHAIRPERSON' && <HistoricalMeetings key={'historical-meetings-' + (activeGroup?.id ?? '')} refresh={loadSession} />}
         <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>

@@ -38,13 +38,13 @@ export async function saveHistoricalEvent(tx: Prisma.TransactionClient, groupId:
       status: 'DISBURSED', guarantorStatus: 'ACCEPTED', dueDate: calendarLoanDue(date, 2), nextInterestDue: calendarLoanDue(date, 1) } });
     await ledger('LOAN_DISBURSEMENT', amount, loan.id);
   } else if (kind === 'PAPO_OUT') {
-    const interestRate = group.topUpPapoInterest;
+    const interestRate = group.papoMeetingInterest;
     await tx.papoTopUp.create({ data: { groupId, userId, createdAt: date, principalAmount: amount, fundedAmount: amount,
       interestRate, totalPayable: Math.round(amount * (100 + interestRate)) / 100,
       status: 'ACTIVE', dueDate: new Date(date.getTime() + group.topUpPapoWeeks * 7 * 86400000) } });
     await ledger('PAPO_TOPUP_DISBURSEMENT', amount);
   } else if (kind === 'LOAN_IN') {
-    const loan = await tx.loan.findFirst({ where: { id: debtId ?? '', groupId, userId, disbursedAt: { lte: date }, status: { in: ['DISBURSED','OVERDUE'] } } });
+    const loan = await tx.loan.findFirst({ where: { id: debtId ?? '', groupId, userId, disbursedAt: { lt: meetingDayEnd(date) }, status: { in: ['DISBURSED','OVERDUE'] } } });
     if (!loan?.disbursedAt) throw new HistoricalConflict('Chagua mkopo uliotolewa kabla au siku ya kikao hiki.');
     if (!loan.repaymentPlan) {
       const later = await tx.transaction.count({ where: { groupId, userId, type: { in: ['LOAN_INTEREST_REPAYMENT','LOAN_REPAYMENT'] }, createdAt: { gte: meetingDayEnd(date) } } });
@@ -78,7 +78,7 @@ export async function saveHistoricalEvent(tx: Prisma.TransactionClient, groupId:
     await ledger('LOAN_INTEREST_REPAYMENT', pay.first, loan.id, new Date(meetingDayEnd(quote.firstDue).getTime() - 1));
     await ledger('LOAN_INTEREST_REPAYMENT', pay.second, loan.id, new Date(meetingDayEnd(quote.secondDue).getTime() - 1));
   } else if (kind === 'PAPO_IN') {
-    const entry = await tx.papoTopUp.findFirst({ where: { id: debtId ?? '', groupId, userId, createdAt: { lte: date }, status: { in: ['ACTIVE','OVERDUE'] } } });
+    const entry = await tx.papoTopUp.findFirst({ where: { id: debtId ?? '', groupId, userId, createdAt: { lt: meetingDayEnd(date) }, status: { in: ['ACTIVE','OVERDUE'] } } });
     if (!entry) throw new HistoricalConflict('Chagua Papo iliyotolewa kabla au siku ya kikao hiki.');
     if (await tx.transaction.count({ where: { groupId, userId, type: { in: ['PAPO_TOPUP_REPAYMENT','PAPO_TOPUP_INTEREST_REPAYMENT'] }, createdAt: { gte: meetingDayEnd(date) } } })) {
       throw new HistoricalConflict('Ingiza marejesho ya Papo kwa mpangilio wa tarehe.');
@@ -93,7 +93,7 @@ export async function saveHistoricalEvent(tx: Prisma.TransactionClient, groupId:
     await tx.groupExpense.create({ data: { groupId, category: 'OPERATIONS', title: event.title, amount, recordedBy: 'Mwenyekiti', createdAt: date } });
     await ledger('HISTORICAL_EXPENSE', amount);
   } else if (kind === 'FINE_PAID') {
-    const fine = await tx.fineRecord.findFirst({ where: { id: debtId ?? '', groupId, userId, createdAt: { lte: date }, isPaid: false } });
+    const fine = await tx.fineRecord.findFirst({ where: { id: debtId ?? '', groupId, userId, createdAt: { lt: meetingDayEnd(date) }, isPaid: false } });
     if (!fine || fine.amount !== amount) throw new HistoricalConflict('Chagua faini na tumia kiasi chake kamili.');
     await tx.fineRecord.update({ where: { id: fine.id }, data: { isPaid: true, paidAt: date } });
     await ledger('HISTORICAL_FINE', amount, fine.id);

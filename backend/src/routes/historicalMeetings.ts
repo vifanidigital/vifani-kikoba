@@ -1,3 +1,4 @@
+import { interestTiming } from '../lib/loanInterest';
 import { currentLoanQuote } from '../lib/loanRepayment';
 import { correctHistoricalLoan, HistoricalConflict, historicalEventInput, historicalTypes, saveHistoricalEvent } from '../lib/historicalEvents';
 import { lockLoanGroup } from './loanQueue';
@@ -104,16 +105,27 @@ router.get('/:date', async (req: AuthRequest, res) => {
   }) });
 });
 
+async function canRecordEvents(db: Prisma.TransactionClient, groupId: string, date: Date, group: Pick<import('@prisma/client').Group, keyof typeof groupFields>) {
+  if (!canCorrectMeeting(date, group)) return false;
+  if (isScheduled(date, group)) return true;
+  const day = { gte: date, lt: meetingDayEnd(date) };
+  const [share, fine] = await Promise.all([
+    db.shareRecord.findFirst({ where: { groupId, meetingDate: day }, select: { id: true } }),
+    db.fineRecord.findFirst({ where: { groupId, createdAt: day }, select: { id: true } }),
+  ]);
+  return Boolean(share || fine);
+}
+
 router.get('/:date/events', async (req: AuthRequest, res) => {
   const date = parseMeetingDate(String(req.params.date));
   const groupId = req.user!.groupId;
   const group = await prisma.group.findUnique({ where: { id: groupId }, select: groupFields });
-  if (!group || !date || !isScheduled(date, group)) return res.status(400).json({ error: 'Tarehe haipo kwenye ratiba.' });
+  if (!group || !date || !await canRecordEvents(prisma, groupId, date, group)) return res.status(400).json({ error: 'Tarehe haipo kwenye ratiba.' });
   const [loans, papo, fines, events] = await Promise.all([
-    prisma.loan.findMany({ where: { groupId, disbursedAt: { lte: date }, status: { in: ['DISBURSED','OVERDUE'] } }, select: { id: true, userId: true, principalAmount: true, amountPaid: true, totalRepayable: true, disbursedAt: true, repaymentPlan: true } }),
-    prisma.papoTopUp.findMany({ where: { groupId, createdAt: { lte: date }, status: { in: ['ACTIVE','OVERDUE'] } }, select: { id: true, userId: true, principalAmount: true, amountPaid: true, totalPayable: true } }),
-    prisma.fineRecord.findMany({ where: { groupId, createdAt: { lte: date }, isPaid: false }, select: { id: true, userId: true, reason: true, amount: true } }),
-    prisma.transaction.findMany({ where: { groupId, createdAt: { gte: date, lt: meetingDayEnd(date) }, type: { in: [...historicalTypes] } }, select: { id: true, userId: true, type: true, amount: true, notes: true } }),
+    prisma.loan.findMany({ where: { groupId, disbursedAt: { lt: meetingDayEnd(date) }, status: { in: ['DISBURSED','OVERDUE'] } }, select: { id: true, userId: true, principalAmount: true, amountPaid: true, totalRepayable: true, disbursedAt: true, repaymentPlan: true } }),
+    prisma.papoTopUp.findMany({ where: { groupId, createdAt: { lt: meetingDayEnd(date) }, status: { in: ['ACTIVE','OVERDUE'] } }, select: { id: true, userId: true, principalAmount: true, amountPaid: true, totalPayable: true } }),
+    prisma.fineRecord.findMany({ where: { groupId, createdAt: { lt: meetingDayEnd(date) }, isPaid: false }, select: { id: true, userId: true, reason: true, amount: true } }),
+    prisma.transaction.findMany({ where: { groupId, createdAt: { gte: date, lt: meetingDayEnd(date) }, type: { in: [...historicalTypes] } }, select: { id: true, userId: true, type: true, amount: true, notes: true, createdAt: true, interestDueAt: true } }),
   ]);
   res.json({
     loans: loans.map(loan => {
@@ -123,7 +135,7 @@ router.get('/:date/events', async (req: AuthRequest, res) => {
         first: quote?.firstInterest ?? 0, second: quote?.secondInterest ?? 0, secondRequired: quote?.secondRequired ?? false };
     }),
     papo: papo.map(entry => ({ ...entry, balance: Math.max(0, entry.totalPayable - entry.amountPaid) })),
-    fines, events,
+    fines, events: events.map(event => ({ ...event, timing: event.type === 'LOAN_INTEREST_REPAYMENT' ? interestTiming(event) : undefined })),
   });
 });
 
@@ -136,7 +148,7 @@ router.post('/:date/events', async (req: AuthRequest, res) => {
     await prisma.$transaction(async tx => {
       await lockLoanGroup(tx, groupId);
       const group = await tx.group.findUnique({ where: { id: groupId }, select: groupFields });
-      if (!group || group.cycleClosedAt || !isScheduled(date, group)) throw new HistoricalConflict('Kikao hiki hakipo wazi kwa taarifa za nyuma.');
+      if (!group || !await canRecordEvents(tx, groupId, date, group)) throw new HistoricalConflict('Kikao hiki hakipo wazi kwa taarifa za nyuma.');
       await saveHistoricalEvent(tx, groupId, date, input.data);
     }, { timeout: 25000 });
     res.status(201).json({ message: 'Tukio limehifadhiwa kwa tarehe halisi ya kikao.' });
@@ -156,7 +168,7 @@ router.put('/:date/events/:id', async (req: AuthRequest, res) => {
   await prisma.$transaction(async tx => {
     await lockLoanGroup(tx, groupId);
     const group = await tx.group.findUnique({ where: { id: groupId }, select: groupFields });
-    if (!group || group.cycleClosedAt || !isScheduled(from, group) || !isScheduled(to, group)) throw new HistoricalConflict('Chagua tarehe zilizo kwenye ratiba ya mzunguko ulio wazi.');
+    if (!group || !await canRecordEvents(tx, groupId, from, group) || !await canRecordEvents(tx, groupId, to, group)) throw new HistoricalConflict('Chagua tarehe zilizo kwenye ratiba ya mzunguko ulio wazi.');
     await correctHistoricalLoan(tx, groupId, userId, String(req.params.id), from, to, input.data.amount, input.data.includeSecond);
   }, { timeout: 25000 });
   res.json({ message: 'Tukio la mkopo limesahihishwa.' });
