@@ -2,7 +2,7 @@ import { historicalInterestPrefix, unpaidInterestInstallments } from './loanInte
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { blankRepaymentPlan, calendarLoanDue, quotePayment, repaymentQuote, RepaymentPlan } from './loanRepayment';
+import { blankRepaymentPlan, calendarLoanDue, loanPastDue, quotePayment, repaymentQuote, RepaymentPlan } from './loanRepayment';
 import { localDate, meetingDayEnd } from './meetingCalendar';
 import { papoPayment } from './papoPayment';
 
@@ -126,7 +126,7 @@ export async function saveHistoricalEvent(tx: Prisma.TransactionClient, groupId:
     const next = repaymentQuote(loan.principalAmount, updated, loan.disbursedAt, date, group.meetingDayOfWeek);
     const amountPaid = Math.round((loan.amountPaid + pay.principal + pay.first + pay.second) * 100) / 100;
     await tx.loan.update({ where: { id: loan.id }, data: { repaymentPlan: updated, amountPaid, totalRepayable: amountPaid + next.dueBalance,
-      status: next.principalRemaining === 0 ? 'PAID' : localDate(date) > localDate(next.secondDue) ? 'OVERDUE' : 'DISBURSED',
+      status: next.principalRemaining === 0 ? 'PAID' : loanPastDue(next, date) ? 'OVERDUE' : 'DISBURSED',
       nextInterestDue: next.principalRemaining === 0 ? null : !updated.firstPaid ? next.firstDue : !updated.secondPaid ? next.secondDue : null } });
     await ledger('LOAN_REPAYMENT', pay.principal, loan.id);
     await ledger('LOAN_INTEREST_REPAYMENT', pay.first, loan.id, new Date(meetingDayEnd(quote.firstDue).getTime() - 1));

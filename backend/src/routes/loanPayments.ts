@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { authenticateToken, AuthRequest } from '../middlewares/auth';
 import { localDate, meetingDayEnd, parseMeetingDate } from '../lib/meetingCalendar';
-import { quotePayment, repaymentQuote, RepaymentPlan } from '../lib/loanRepayment';
+import { loanPastDue, quotePayment, repaymentQuote, RepaymentPlan } from '../lib/loanRepayment';
 import { LoanConflict, lockLoanGroup } from './loanQueue';
 
 const router = Router();
@@ -84,7 +84,7 @@ router.patch('/:id', async (req: AuthRequest, res) => {
     await tx.loan.update({ where: { id }, data: {
       repaymentPlan: { ...plan, latest: decision, history: [...(plan.history ?? []), decision] },
       amountPaid, totalRepayable: amountPaid + quote.dueBalance,
-      status: cleared ? 'PAID' : localDate(now) > localDate(quote.secondDue) ? 'OVERDUE' : 'DISBURSED',
+      status: cleared ? 'PAID' : loanPastDue(quote, now) ? 'OVERDUE' : 'DISBURSED',
       nextInterestDue: cleared ? null : !plan.firstPaid ? quote.firstDue : !plan.secondPaid ? quote.secondDue : null,
       guarantorStatus: cleared && loan.guarantorId ? 'REPAID_NOTIFY' : loan.guarantorStatus,
     } });

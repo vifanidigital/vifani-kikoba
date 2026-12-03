@@ -55,3 +55,9 @@ export function currentLoanQuote(loan: { repaymentPlan: unknown; disbursedAt: Da
     ? repaymentQuote(loan.principalAmount, loan.repaymentPlan as RepaymentPlan, loan.disbursedAt, now, weekday)
     : null;
 }
+
+export function loanPastDue(quote: ReturnType<typeof repaymentQuote>, now: Date) {
+  const today = localDate(now);
+  return (quote.firstInterest > 0 && today > localDate(quote.firstDue)) ||
+    ((quote.principalRemaining > 0 || quote.secondInterest > 0) && today > localDate(quote.secondDue));
+}

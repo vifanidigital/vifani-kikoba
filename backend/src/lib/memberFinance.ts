@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { localDate } from './meetingCalendar';
 import { interestTiming } from './loanInterest';
-import { currentLoanQuote, type RepaymentPlan } from './loanRepayment';
+import { currentLoanQuote, loanPastDue, type RepaymentPlan } from './loanRepayment';
 
 export function canonicalShares<T extends { id: string; userId: string; meetingDate: Date; createdAt: Date }>(rows: T[]) {
   const byDay = new Map<string, T>();
@@ -64,7 +64,8 @@ export async function loadMemberFinance(db: Prisma.TransactionClient, groupId: s
     payments, interestDebts, loans: loans.map(row => {
       const quote = currentLoanQuote(row, new Date(), group.meetingDayOfWeek);
       return { id: row.id, principal: row.status === 'PENDING' ? row.fundedAmount ?? 0 : row.principalAmount,
-        amountPaid: row.amountPaid, balance: loanBalance(row, group.meetingDayOfWeek), status: row.status,
+        amountPaid: row.amountPaid, balance: loanBalance(row, group.meetingDayOfWeek),
+        status: quote && ['DISBURSED', 'OVERDUE'].includes(row.status) ? (loanPastDue(quote, new Date()) ? 'OVERDUE' : 'DISBURSED') : row.status,
         dueDate: quote ? localDate(quote.secondDue) : row.dueDate && localDate(row.dueDate) };
     }),
     topUps: topUps.map(row => ({ id: row.id, principal: row.status === 'PENDING' ? row.fundedAmount ?? 0 : row.principalAmount,

@@ -1,5 +1,5 @@
 import { fundingInput, fundingOrder, fundingEntry, recordFunding } from '../lib/loanFunding';
-import { calendarLoanDue, currentLoanQuote, blankRepaymentPlan, RepaymentPlan } from '../lib/loanRepayment';
+import { calendarLoanDue, currentLoanQuote, loanPastDue, blankRepaymentPlan, RepaymentPlan } from '../lib/loanRepayment';
 import loanQueue, { takeLoanTurn, LoanConflict, LoanQueue, lockLoanGroup } from './loanQueue';
 import loanPayments from './loanPayments';
 import { canonicalShares } from '../lib/memberFinance';
@@ -79,7 +79,7 @@ router.get('/', authenticateToken, async (req: AuthRequest, res: Response) => {
           const quote = currentLoanQuote(loan, new Date(), group.meetingDayOfWeek);
           const due = quote?.secondDue ?? (loan.dueDate && followingMeetingDay(loan.dueDate, group.meetingDayOfWeek));
           const status = due && ['DISBURSED', 'OVERDUE'].includes(loan.status)
-            ? localDate(new Date()) > localDate(due) ? 'OVERDUE' : 'DISBURSED' : loan.status;
+            ? (quote ? loanPastDue(quote, new Date()) : localDate(new Date()) > localDate(due)) ? 'OVERDUE' : 'DISBURSED' : loan.status;
           return { ...loan, status, dueDate: due, repaymentQuote: quote, nextInterestInstallment: loan.repaymentPlan ? null : unpaidInterestInstallments(loan)[0] ?? null };
         }),
       fundingQueue: loans.filter(loan => loan.status === 'PENDING')
