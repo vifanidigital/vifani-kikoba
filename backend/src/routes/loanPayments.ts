@@ -21,8 +21,9 @@ router.post('/:id', async (req: AuthRequest, res) => {
     const loan = await tx.loan.findFirst({ where: { id, groupId, userId } });
     if (!loan?.repaymentPlan || !loan.disbursedAt || !['DISBURSED', 'OVERDUE'].includes(loan.status)) throw new LoanConflict('Mkopo huu hauwezi kuombewa marejesho kwa sasa.');
     const plan = loan.repaymentPlan as RepaymentPlan;
+    const group = await tx.group.findUniqueOrThrow({ where: { id: groupId }, select: { meetingDayOfWeek: true, lateLoanInterestPenalty: true } });
     const now = new Date();
-    const quote = repaymentQuote(loan.principalAmount, plan, loan.disbursedAt, now);
+    const quote = repaymentQuote(loan.principalAmount, plan, loan.disbursedAt, now, group.meetingDayOfWeek);
     const payment = quotePayment(quote, input.data.principal, input.data.includeSecond);
     if (!payment) throw new LoanConflict('Kiasi kinazidi mtaji uliobaki au hakuna malipo ya kurekodi.');
     const total = Math.round((payment.principal + payment.first + payment.second) * 100) / 100;
@@ -46,22 +47,22 @@ router.patch('/:id', async (req: AuthRequest, res) => {
     const loan = await tx.loan.findFirst({ where: { id, groupId, status: 'REPAYMENT_PENDING' } });
     if (!loan?.repaymentPlan || !loan.disbursedAt) throw new LoanConflict('Mkopo hausubiri marejesho.');
     const plan = loan.repaymentPlan as RepaymentPlan;
+    const group = await tx.group.findUniqueOrThrow({ where: { id: groupId }, select: { meetingDayOfWeek: true, lateLoanInterestPenalty: true } });
     const payment = plan.latest;
     if (!payment || payment.status !== 'PENDING' || input.data.requestId !== payment.id) throw new LoanConflict('Ombi hili tayari limejibiwa au limebadilika.');
     const now = new Date();
     const requestedAt = new Date(payment.requestedAt);
     const receivedDate = input.data.receivedOn ?? localDate(now);
     const receivedAt = parseMeetingDate(receivedDate);
-    const original = repaymentQuote(loan.principalAmount, plan, loan.disbursedAt, requestedAt);
+    const original = repaymentQuote(loan.principalAmount, plan, loan.disbursedAt, requestedAt, group.meetingDayOfWeek);
     if (input.data.accept) {
       if (!receivedAt || receivedDate < localDate(requestedAt) || receivedDate > localDate(now)) {
         throw new LoanConflict('Weka tarehe halali ya kupokea fedha kuanzia siku ya ombi hadi leo.');
       }
-      const atReceipt = repaymentQuote(loan.principalAmount, plan, loan.disbursedAt, receivedAt);
+      const atReceipt = repaymentQuote(loan.principalAmount, plan, loan.disbursedAt, receivedAt, group.meetingDayOfWeek);
       if (atReceipt.secondRequired && payment.second < atReceipt.secondInterest) {
         throw new LoanConflict('Tarehe ya kupokea imefika muda wa riba ya pili. Kataa ombi hili kwa sababu hiyo ili mkopaji atume ombi lenye riba sahihi.');
       }
-      const group = await tx.group.findUniqueOrThrow({ where: { id: groupId }, select: { lateLoanInterestPenalty: true } });
       if (payment.first > 0) await ensureLateLoanFine(tx, loan, original.firstDue, receivedAt, group.lateLoanInterestPenalty);
       if (payment.second > 0 || payment.principal > 0) await ensureLateLoanFine(tx, loan, original.secondDue, receivedAt, group.lateLoanInterestPenalty);
       plan.principalPaid = Math.round((plan.principalPaid + payment.principal) * 100) / 100;
@@ -76,14 +77,14 @@ router.patch('/:id', async (req: AuthRequest, res) => {
         notes: 'Marejesho yaliyothibitishwa na mwenyekiti',
       })) });
     }
-    const quote = repaymentQuote(loan.principalAmount, plan, loan.disbursedAt, now);
+    const quote = repaymentQuote(loan.principalAmount, plan, loan.disbursedAt, now, group.meetingDayOfWeek);
     const amountPaid = Math.round((loan.amountPaid + (input.data.accept ? payment.principal + payment.first + payment.second : 0)) * 100) / 100;
     const cleared = quote.principalRemaining === 0 && quote.firstInterest === 0;
     const decision = { ...payment, status: input.data.accept ? 'APPROVED' as const : 'REJECTED' as const, reason: input.data.reason, ...(input.data.accept && receivedAt ? { receivedAt: receivedAt.toISOString() } : {}) };
     await tx.loan.update({ where: { id }, data: {
       repaymentPlan: { ...plan, latest: decision, history: [...(plan.history ?? []), decision] },
       amountPaid, totalRepayable: amountPaid + quote.dueBalance,
-      status: cleared ? 'PAID' : now >= quote.secondDue ? 'OVERDUE' : 'DISBURSED',
+      status: cleared ? 'PAID' : localDate(now) > localDate(quote.secondDue) ? 'OVERDUE' : 'DISBURSED',
       nextInterestDue: cleared ? null : !plan.firstPaid ? quote.firstDue : !plan.secondPaid ? quote.secondDue : null,
       guarantorStatus: cleared && loan.guarantorId ? 'REPAID_NOTIFY' : loan.guarantorStatus,
     } });

@@ -2,7 +2,9 @@ import { fundingInput, fundingOrder, fundingEntry, recordFunding } from '../lib/
 import { calendarLoanDue, currentLoanQuote, blankRepaymentPlan, RepaymentPlan } from '../lib/loanRepayment';
 import loanQueue, { takeLoanTurn, LoanConflict, LoanQueue, lockLoanGroup } from './loanQueue';
 import loanPayments from './loanPayments';
-import { historicalInterestPrefix, interestTiming, unpaidInterestInstallments } from '../lib/loanInterest';
+import { canonicalShares } from '../lib/memberFinance';
+import { followingMeetingDay, localDate } from '../lib/meetingCalendar';
+import { interestTiming, unpaidInterestInstallments } from '../lib/loanInterest';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
@@ -21,7 +23,7 @@ router.get('/', authenticateToken, async (req: AuthRequest, res: Response) => {
     const [group, member, myShares, loans, membersList] = await Promise.all([
       prisma.group.findUnique({ where: { id: groupId } }),
       prisma.groupMember.findUnique({ where: { userId_groupId: { userId, groupId } } }),
-      prisma.shareRecord.aggregate({ where: { groupId, userId }, _sum: { amountPaid: true } }),
+      prisma.shareRecord.findMany({ where: { groupId, userId } }),
       prisma.loan.findMany({
         where: { groupId },
         include: {
@@ -38,11 +40,11 @@ router.get('/', authenticateToken, async (req: AuthRequest, res: Response) => {
 
     if (!group || !member) return res.status(404).json({ error: 'Taarifa hazijapatikana.' });
 
-    const mySharesVal = myShares._sum.amountPaid || 0;
+    const mySharesVal = canonicalShares(myShares).reduce((sum, row) => sum + row.amountPaid, 0);
     const multiplier = group.loanLimitMultiplier || 3;
     const activeDebt = loans
       .filter((l: any) => l.userId === userId && ['PENDING', 'DISBURSED', 'OVERDUE', 'REPAYMENT_PENDING'].includes(l.status))
-      .reduce((s: number, l: any) => s + (currentLoanQuote(l)?.dueBalance ?? Math.max(0, l.totalRepayable - l.amountPaid)), 0);
+      .reduce((s: number, l: any) => s + (currentLoanQuote(l, new Date(), group.meetingDayOfWeek)?.dueBalance ?? Math.max(0, l.totalRepayable - l.amountPaid)), 0);
 
     let rawMax = mySharesVal * multiplier;
     if (group.maxBigLoanCap && group.maxBigLoanCap > 0) {
@@ -54,38 +56,39 @@ router.get('/', authenticateToken, async (req: AuthRequest, res: Response) => {
       (l: any) => l.guarantorId === userId && l.guarantorStatus === 'PENDING' && l.status === 'PENDING'
     );
 
-    const [payments, groupLate] = await Promise.all([prisma.transaction.findMany({
-      where: { groupId, type: 'LOAN_INTEREST_REPAYMENT', userId: LEADER_ROLES.includes(role) ? undefined : userId },
+    const payments = await prisma.transaction.findMany({
+      where: { groupId, type: 'LOAN_INTEREST_REPAYMENT' },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: { user: { select: { fullName: true } } },
-    }), prisma.transaction.aggregate({
-      where: { groupId, type: 'LOAN_INTEREST_REPAYMENT', OR: [
-        { notes: { startsWith: historicalInterestPrefix + 'LATE:' } },
-        { interestDueAt: { not: null }, createdAt: { gt: prisma.transaction.fields.interestDueAt },
-          OR: [{ notes: null }, { notes: { not: { startsWith: historicalInterestPrefix } } }] },
-      ] },
-      _sum: { amount: true },
-    })]);
-    const interestPayments = payments.map(payment => ({
+    });
+    const weekdayByLoan = new Map(loans.map(loan => [loan.id, (loan.repaymentPlan as RepaymentPlan | null)?.meetingWeekday]));
+    const paymentWeekday = (loanId: string | null) => weekdayByLoan.get(loanId ?? '') ?? group.meetingDayOfWeek;
+    const interestPayments = payments.filter(payment => LEADER_ROLES.includes(role) || payment.userId === userId).map(payment => ({
       id: payment.id,
       userId: payment.userId,
       fullName: payment.user.fullName,
       amount: payment.amount,
       paidAt: payment.createdAt,
-      dueAt: payment.interestDueAt,
-      timing: interestTiming(payment),
+      dueAt: payment.interestDueAt && followingMeetingDay(payment.interestDueAt, paymentWeekday(payment.interestLoanId)),
+      timing: interestTiming(payment, paymentWeekday(payment.interestLoanId)),
     }));
 
     res.json({
       loans: loans.filter(loan => LEADER_ROLES.includes(role) || loan.userId === userId)
-        .map(loan => ({ ...loan, repaymentQuote: currentLoanQuote(loan), nextInterestInstallment: loan.repaymentPlan ? null : unpaidInterestInstallments(loan)[0] ?? null })),
+        .map(loan => {
+          const quote = currentLoanQuote(loan, new Date(), group.meetingDayOfWeek);
+          const due = quote?.secondDue ?? (loan.dueDate && followingMeetingDay(loan.dueDate, group.meetingDayOfWeek));
+          const status = due && ['DISBURSED', 'OVERDUE'].includes(loan.status)
+            ? localDate(new Date()) > localDate(due) ? 'OVERDUE' : 'DISBURSED' : loan.status;
+          return { ...loan, status, dueDate: due, repaymentQuote: quote, nextInterestInstallment: loan.repaymentPlan ? null : unpaidInterestInstallments(loan)[0] ?? null };
+        }),
       fundingQueue: loans.filter(loan => loan.status === 'PENDING')
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1))
         .map(loan => ({ ...fundingEntry(loan), needsGuarantor: Boolean(loan.guarantorId && loan.guarantorStatus !== 'ACCEPTED') })),
       guarantorRepaidNotices: loans.filter(loan => loan.guarantorId === userId && loan.guarantorStatus === 'REPAID_NOTIFY')
         .map(loan => ({ id: loan.id, name: loan.user.fullName })),
       interestPayments,
-      groupLateInterest: groupLate._sum.amount ?? 0,
+      groupLateInterest: payments.filter(payment => interestTiming(payment, paymentWeekday(payment.interestLoanId)) === 'LATE').reduce((sum, payment) => sum + payment.amount, 0),
       effectiveMaxLoan,
       myInterestProfit: interestPayments
         .filter(payment => payment.userId === userId && payment.timing === 'ON_TIME')
@@ -136,7 +139,7 @@ router.get('/dashboard-feed', authenticateToken, async (req: AuthRequest, res: R
       prisma.loan.findMany({ where: { groupId, userId }, orderBy: { createdAt: 'desc' }, take: 12,
         select: { id: true, feedback: true, repaymentPlan: true } }),
       prisma.papoTopUp.findMany({ where: { groupId, userId, feedback: { not: null } }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, feedback: true } }),
-      prisma.group.findUnique({ where: { id: groupId }, select: { loanQueue: true } }),
+      prisma.group.findUnique({ where: { id: groupId }, select: { loanQueue: true, meetingDayOfWeek: true } }),
       role === 'CHAIRPERSON' ? prisma.loan.count({ where: { groupId, status: 'REPAYMENT_PENDING', repaymentPlan: { not: Prisma.DbNull } } }) : Promise.resolve(0),
       isLeader ? prisma.papoTopUp.count({ where: { groupId, status: { in: ['PENDING', 'REPAYMENT_PENDING'] } } }) : Promise.resolve(0),
     ]);
@@ -160,7 +163,7 @@ router.get('/dashboard-feed', authenticateToken, async (req: AuthRequest, res: R
       guarantorRequests,
       leaderPendingLoans,
       unreadAnnouncements,
-      myActiveLoans: myActiveLoans.map(loan => ({ ...loan, repaymentQuote: currentLoanQuote(loan) })),
+      myActiveLoans: myActiveLoans.map(loan => ({ ...loan, repaymentQuote: currentLoanQuote(loan, new Date(), queue?.meetingDayOfWeek) })),
       guarantorRepaidNotices,
     });
   } catch {
@@ -194,7 +197,7 @@ router.post('/apply', authenticateToken, async (req: AuthRequest, res: Response)
 
     const [group, myShares, activeLoans] = await Promise.all([
       prisma.group.findUnique({ where: { id: groupId } }),
-      prisma.shareRecord.aggregate({ where: { groupId, userId }, _sum: { amountPaid: true } }),
+      prisma.shareRecord.findMany({ where: { groupId, userId } }),
       prisma.loan.findMany({
         where: { groupId, userId, status: { in: ['PENDING', 'DISBURSED', 'OVERDUE', 'REPAYMENT_PENDING'] } },
       }),
@@ -202,8 +205,8 @@ router.post('/apply', authenticateToken, async (req: AuthRequest, res: Response)
 
     if (!group) return res.status(404).json({ error: 'Kikoba hakijapatikana.' });
 
-    const mySharesVal = myShares._sum.amountPaid || 0;
-    const activeDebt = activeLoans.reduce((s: number, l: any) => s + (currentLoanQuote(l)?.dueBalance ?? Math.max(0, l.totalRepayable - l.amountPaid)), 0);
+    const mySharesVal = canonicalShares(myShares).reduce((sum, row) => sum + row.amountPaid, 0);
+    const activeDebt = activeLoans.reduce((s: number, l: any) => s + (currentLoanQuote(l, new Date(), group.meetingDayOfWeek)?.dueBalance ?? Math.max(0, l.totalRepayable - l.amountPaid)), 0);
     let rawMax = mySharesVal * (group.loanLimitMultiplier || 3);
     if (group.maxBigLoanCap && group.maxBigLoanCap > 0) {
       rawMax = Math.min(rawMax, group.maxBigLoanCap);
@@ -230,7 +233,7 @@ router.post('/apply', authenticateToken, async (req: AuthRequest, res: Response)
       await takeLoanTurn(tx, groupId, userId);
       const outstanding = await tx.loan.findMany({ where: { groupId, userId, status: { in: ['PENDING', 'DISBURSED', 'OVERDUE', 'REPAYMENT_PENDING'] } } });
       if (outstanding.some(item => item.status === 'PENDING')) throw new LoanConflict('Subiri jibu la ombi lako la awali.');
-      const debt = outstanding.reduce((total, item) => total + (currentLoanQuote(item)?.dueBalance ?? Math.max(0, item.totalRepayable - item.amountPaid)), 0);
+      const debt = outstanding.reduce((total, item) => total + (currentLoanQuote(item, new Date(), group.meetingDayOfWeek)?.dueBalance ?? Math.max(0, item.totalRepayable - item.amountPaid)), 0);
       if (amount + debt > rawMax) throw new LoanConflict('Salio limebadilika. Hakiki ukomo wa mkopo.');
       return tx.loan.create({ data: {
         groupId, userId, principalAmount: amount, interestRate: 10, repaymentMonths: 2,
@@ -302,10 +305,12 @@ router.post('/approve/:id', authenticateToken, async (req: AuthRequest, res: Res
     const result = recordFunding(loan.principalAmount, loan.fundedAmount ?? 0, input.data.amount, input.data.expectedFunded);
     if (!result) throw new LoanConflict('Kiasi kinazidi fedha zilizobaki kutolewa au taarifa zimebadilika. Sasisha foleni.');
     const now = new Date();
+    const group = await tx.group.findUniqueOrThrow({ where: { id: groupId }, select: { meetingDayOfWeek: true } });
     const dates = result.remaining === 0 ? {
       status: 'DISBURSED', disbursedAt: now,
-      dueDate: loan.repaymentPlan ? calendarLoanDue(now, 2) : new Date(now.getTime() + loan.repaymentMonths * 30 * 86400000),
-      nextInterestDue: loan.repaymentPlan ? calendarLoanDue(now, 1) : unpaidInterestInstallments({ ...loan, disbursedAt: now })[0]?.dueAt ?? null,
+      ...(loan.repaymentPlan ? { repaymentPlan: { ...(loan.repaymentPlan as RepaymentPlan), meetingWeekday: group.meetingDayOfWeek } } : {}),
+      dueDate: loan.repaymentPlan ? calendarLoanDue(now, 2, group.meetingDayOfWeek) : new Date(now.getTime() + loan.repaymentMonths * 30 * 86400000),
+      nextInterestDue: loan.repaymentPlan ? calendarLoanDue(now, 1, group.meetingDayOfWeek) : unpaidInterestInstallments({ ...loan, disbursedAt: now })[0]?.dueAt ?? null,
     } : {};
     const changed = await tx.loan.updateMany({
       where: { id, status: 'PENDING', fundedAmount: loan.fundedAmount },

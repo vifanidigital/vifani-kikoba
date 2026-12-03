@@ -59,7 +59,7 @@ const equalShareOut = z.object({
   closePreview: z.object({ token: z.string(), members: z.array(cycleMember) }).nullish(),
   myEstimate: z.object({
     fullName: z.string(), myCapital: z.number(), mySocialFund: z.number(),
-    myPapoMandatory: z.number(), myPapoMandatoryDebt: z.number().optional(), payoutAfterPapoRepayment: z.number().optional(), otherDeductions: z.number().optional(), myPapoInterestDebt: z.number().optional(), balanceToCollect: z.number().optional(), myOnTimeLoanInterest: z.number(), myPapoInterestPaid: z.number(),
+    myPapoMandatory: z.number(), myPapoMandatoryDebt: z.number().optional(), payoutAfterPapoRepayment: z.number().optional(), otherDeductions: z.number().optional(), myPapoInterestDebt: z.number().optional(), myLoanDebt: z.number().optional(), myPapoTopUpDebt: z.number().optional(), myUnpaidFines: z.number().optional(), balanceToCollect: z.number().optional(), myOnTimeLoanInterest: z.number(), myPapoInterestPaid: z.number(),
     myPapoInterestRefund: z.number(), estimatedProfitDividend: z.number(),
     totalDeductions: z.number(), netPayout: z.number(),
   }).nullable(),

@@ -1,3 +1,4 @@
+import MemberFinanceSummary from '../components/MemberFinanceSummary';
 import { byMemberName } from '../utils/byMemberName';
 import MemberPinReset from '../components/MemberPinReset';
 import { AddMemberForm, MemberStatusForm } from '../components/OfficeMemberForms';
@@ -451,58 +452,7 @@ export default function WanachamaSheriaScreen() {
                             <Text className="text-[11px] font-extrabold text-teal-800 uppercase mb-1.5">
                               Taarifa za Siri za {m.fullName} (Ukaguzi)
                             </Text>
-                            {typeof auditData.netPersonalClaims === 'number' && (
-                              <View className="mb-2">
-                                <Text className={'text-xs ' + textSub}>Michango na stahiki binafsi: TZS {Number(auditData.personalClaims).toLocaleString()}</Text>
-                                <Text className={'text-xs ' + textSub}>Jumla ya madeni: TZS {Number(auditData.totalDebt).toLocaleString()}</Text>
-                                <Text className={'text-xs font-bold ' + textMain}>
-                                  {auditData.netPersonalClaims > 0 ? 'Kikundi kinadaiwa na mwanachama' : auditData.netPersonalClaims < 0 ? 'Mwanachama anadaiwa na kikundi' : 'Salio ni sifuri'} · TZS {Math.abs(auditData.netPersonalClaims).toLocaleString()}
-                                </Text>
-                                <Text className={'text-xs ' + textSub}>Makadirio kabla ya gawio la pamoja.</Text>
-                              </View>
-                            )}
-                            <View className="flex-row justify-between py-0.5">
-                              <Text className={`text-xs ${textSub}`}>Hisa ({auditData.sharesCount}):</Text>
-                              <Text className={`text-xs font-bold ${textMain}`}>
-                                TZS {Number(auditData.sharesValue || 0).toLocaleString()}
-                              </Text>
-                            </View>
-                            <View className="flex-row justify-between py-0.5">
-                              <Text className={`text-xs ${textSub}`}>Mfuko wa Jamii:</Text>
-                              <Text className={`text-xs font-bold ${textMain}`}>
-                                TZS {Number(auditData.socialFundValue || 0).toLocaleString()}
-                              </Text>
-                            </View>
-                            <View className="flex-row justify-between py-0.5">
-                              <Text className={`text-xs ${textSub}`}>Papo ya Lazima:</Text>
-                              <Text className={`text-xs font-bold ${textMain}`}>
-                                TZS {Number(auditData.papoMandatory || 0).toLocaleString()}
-                              </Text>
-                            </View>
-                            <View className="flex-row justify-between py-0.5">
-                              <Text className={`text-xs ${textSub}`}>Deni la Mkopo Mkubwa:</Text>
-                              <Text className="text-xs font-bold text-amber-600">
-                                TZS {Number(auditData.loanDebt || 0).toLocaleString()}
-                              </Text>
-                            </View>
-                            <View className="flex-row justify-between py-0.5">
-                              <Text className={`text-xs ${textSub}`}>Deni la Papo Hiari:</Text>
-                              <Text className="text-xs font-bold text-amber-600">
-                                TZS {Number(auditData.papoTopUpDebt || 0).toLocaleString()}
-                              </Text>
-                            </View>
-                            <View className="flex-row justify-between py-0.5">
-                              <Text className={`text-xs ${textSub}`}>Deni la riba ya Papo:</Text>
-                              <Text className="text-xs font-bold text-rose-600">
-                                TZS {Number(auditData.papoInterestDebt || 0).toLocaleString()}
-                              </Text>
-                            </View>
-                            <View className="flex-row justify-between py-0.5">
-                              <Text className={`text-xs ${textSub}`}>Faini Zinazodaiwa:</Text>
-                              <Text className="text-xs font-bold text-rose-600">
-                                TZS {Number(auditData.unpaidFines || 0).toLocaleString()}
-                              </Text>
-                            </View>
+                            <MemberFinanceSummary data={auditData} dark={isDark} />
                           </>
                         ) : null}
                       </View>

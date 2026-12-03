@@ -182,7 +182,7 @@ export default function DashboardScreen() {
   const excludedPapo = showMandatoryPapo ? 0 : mandatoryPapo;
   const groupBalance = showMandatoryPapo
     ? summary?.mandatoryPapo?.balanceWithPapo ?? summary?.totalGroupBalance
-    : summary?.mandatoryPapo?.balanceWithoutPapo ?? Math.max(0, Number(summary?.totalGroupBalance || 0) - mandatoryPapo);
+    : summary?.mandatoryPapo?.balanceWithoutPapo ?? (Number(summary?.totalGroupBalance || 0) - mandatoryPapo);
   const togglePapoBalance = async () => {
     if (savingPapoDisplay) return;
     setSavingPapoDisplay(true);
@@ -322,7 +322,7 @@ export default function DashboardScreen() {
 
             <View className="flex-row justify-between mt-4 pt-3 border-t border-slate-800">
               <View>
-                <Text className="text-slate-400 text-[11px]">Pesa Mkononi / Benki</Text>
+                <Text className="text-slate-400 text-[11px]">Salio la fedha kwa rekodi</Text>
                 <Text className="text-emerald-400 font-bold text-sm mt-0.5">
                   {formatMoney(summary?.cashInHand)}
                 </Text>
@@ -330,7 +330,7 @@ export default function DashboardScreen() {
               <View className="items-end">
                 <Text className="text-slate-400 text-[11px]">Mikopo Mikubwa Iliyoko Nje</Text>
                 <Text className="text-amber-400 font-bold text-sm mt-0.5">
-                  {formatMoney(Math.max(0, Number(summary?.totalLoansOut || 0) - optionalPapo))}
+                  {formatMoney(summary?.loansPrincipalOut ?? (Number(summary?.totalLoansOut || 0) - optionalPapo))}
                 </Text>
               </View>
             </View>
@@ -338,6 +338,9 @@ export default function DashboardScreen() {
               <Text className="text-sm text-slate-300">Papo ya hiari iliyo kwa wanachama</Text>
               <Text className="font-bold text-amber-300">{formatMoney(optionalPapo)}</Text>
             </View>
+            {Number(summary?.cashInHand) < 0 && <Text className="mt-2 text-xs text-amber-300">
+              Rekodi zinaonyesha upungufu wa {formatMoney(Math.abs(Number(summary.cashInHand)))}. Linganisha na salio la benki au taslimu.
+            </Text>}
             {(canManagePapo || showMandatoryPapo) && (
               <View className="mt-4 rounded-2xl border border-slate-700 bg-slate-800/70 p-3">
                 <View className="flex-row items-center justify-between gap-3">
@@ -395,11 +398,14 @@ export default function DashboardScreen() {
               <View className="bg-amber-500/15 self-start p-2 rounded-xl mb-2">
                 <Ionicons name="wallet" size={20} color="#d97706" />
               </View>
-              <Text className={`text-[11px] ${textSub}`}>Deni la Mkopo Mkubwa</Text>
+              <Text className={`text-[11px] ${textSub}`}>Jumla ya madeni yako</Text>
               <Text className={`text-sm font-extrabold mt-0.5 ${textMain}`}>
-                {formatMoney(summary?.myLoansDebt)}
+                {formatMoney(summary?.myTotalDebt ?? summary?.myLoansDebt)}
               </Text>
               <View className="mt-2 pt-2 border-t border-slate-200/20 space-y-1">
+                <Text className={`text-xs ${textSub}`}>Mkopo mkubwa · {formatMoney(summary?.myLoansDebt)}</Text>
+                <Text className={`text-xs ${textSub}`}>Papo ya lazima · {formatMoney(summary?.myMandatoryPapoDebt)}</Text>
+                <Text className={`text-xs ${textSub}`}>Riba ya Papo · {formatMoney(summary?.myPapoInterestDebt)}</Text>
                 <View>
                   <Text className={`text-[10px] ${textSub}`}>Deni la Papo Hiari:</Text>
                   <Text className="text-xs font-bold text-amber-600">

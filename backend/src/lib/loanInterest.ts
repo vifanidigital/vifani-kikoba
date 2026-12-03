@@ -1,3 +1,5 @@
+import { followingMeetingDay, meetingDayEnd } from './meetingCalendar';
+
 const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 
 type LoanTerms = {
@@ -29,9 +31,10 @@ export function unpaidInterestInstallments(loan: LoanTerms) {
 
 export const historicalInterestPrefix = 'historical-loan-interest:';
 
-export function interestTiming(entry: { interestDueAt: Date | null; createdAt: Date; notes?: string | null }) {
+export function interestTiming(entry: { interestDueAt: Date | null; createdAt: Date; notes?: string | null }, weekday?: number) {
   if (entry.notes?.startsWith(historicalInterestPrefix + 'ON_TIME:')) return 'ON_TIME';
   if (entry.notes?.startsWith(historicalInterestPrefix + 'LATE:')) return 'LATE';
   if (!entry.interestDueAt) return 'UNKNOWN';
-  return entry.createdAt <= entry.interestDueAt ? 'ON_TIME' : 'LATE';
+  const deadline = weekday === undefined ? entry.interestDueAt : new Date(meetingDayEnd(followingMeetingDay(entry.interestDueAt, weekday)).getTime() - 1);
+  return entry.createdAt <= deadline ? 'ON_TIME' : 'LATE';
 }

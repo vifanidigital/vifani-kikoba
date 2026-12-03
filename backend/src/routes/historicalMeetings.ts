@@ -1,5 +1,6 @@
+import { canonicalShares } from '../lib/memberFinance';
 import { historicalInterestPrefix, interestTiming, unpaidInterestInstallments } from '../lib/loanInterest';
-import { currentLoanQuote } from '../lib/loanRepayment';
+import { currentLoanQuote, type RepaymentPlan } from '../lib/loanRepayment';
 import { correctHistoricalLoan, HistoricalConflict, historicalEventInput, historicalTypes, saveHistoricalEvent } from '../lib/historicalEvents';
 import { lockLoanGroup } from './loanQueue';
 import { Router } from 'express';
@@ -92,12 +93,12 @@ router.get('/:date', async (req: AuthRequest, res) => {
   });
   const day = { gte: date, lt: meetingDayEnd(date) };
   const [records, interest, fines] = await Promise.all([
-    prisma.shareRecord.findMany({ where: { groupId, meetingDate: day }, select: { id: true, userId: true, sharesCount: true, amountPaid: true, socialFundPaid: true } }),
+    prisma.shareRecord.findMany({ where: { groupId, meetingDate: day }, select: { id: true, userId: true, createdAt: true, meetingDate: true, sharesCount: true, amountPaid: true, socialFundPaid: true } }),
     prisma.transaction.findMany({ where: { groupId, createdAt: day, type: 'PAPO_INTEREST', notes: { in: meetingInterestNotes } }, select: { userId: true, amount: true } }),
     prisma.fineRecord.findMany({ where: { groupId, createdAt: day }, select: { id: true, userId: true, amount: true, reason: true, isPaid: true } }),
   ]);
   if (!scheduled && !records.length && !fines.length && !await canRecordEvents(prisma, groupId, date, group)) return res.status(404).json({ error: 'Hakuna rekodi za kuhariri kwenye kikao hiki.' });
-  const byMember = new Map(records.map(entry => [entry.userId, entry]));
+  const byMember = new Map(canonicalShares(records).map(entry => [entry.userId, entry]));
   res.json({ hasPapo: group.hasPapo, scheduled, fines, members: members.map(member => {
     const record = byMember.get(member.userId);
     return { userId: member.userId, fullName: member.user.fullName, isActive: member.isActive,
@@ -126,11 +127,12 @@ router.get('/:date/events', async (req: AuthRequest, res) => {
     prisma.loan.findMany({ where: { groupId, disbursedAt: { lt: meetingDayEnd(date) }, status: { in: ['DISBURSED','OVERDUE','PAID','REPAYMENT_PENDING'] } }, select: { id: true, userId: true, principalAmount: true, amountPaid: true, totalRepayable: true, disbursedAt: true, repaymentPlan: true, status: true, repaymentMonths: true } }),
     prisma.papoTopUp.findMany({ where: { groupId, createdAt: { lt: meetingDayEnd(date) }, status: { in: ['ACTIVE','OVERDUE'] } }, select: { id: true, userId: true, principalAmount: true, amountPaid: true, totalPayable: true } }),
     prisma.fineRecord.findMany({ where: { groupId, createdAt: { lt: meetingDayEnd(date) }, isPaid: false }, select: { id: true, userId: true, reason: true, amount: true } }),
-    prisma.transaction.findMany({ where: { groupId, createdAt: { gte: date, lt: meetingDayEnd(date) }, type: { in: [...historicalTypes] } }, select: { id: true, userId: true, type: true, amount: true, notes: true, createdAt: true, interestDueAt: true } }),
+    prisma.transaction.findMany({ where: { groupId, createdAt: { gte: date, lt: meetingDayEnd(date) }, type: { in: [...historicalTypes] } }, select: { id: true, userId: true, type: true, amount: true, notes: true, createdAt: true, interestDueAt: true, interestLoanId: true } }),
   ]);
+  const weekdayByLoan = new Map(loans.map(loan => [loan.id, (loan.repaymentPlan as RepaymentPlan | null)?.meetingWeekday]));
   res.json({
     loans: loans.map(loan => {
-      const quote = currentLoanQuote(loan, date);
+      const quote = currentLoanQuote(loan, date, group.meetingDayOfWeek);
       return { id: loan.id, userId: loan.userId, status: loan.status, principalAmount: loan.principalAmount,
         balance: quote?.dueBalance ?? Math.max(0, loan.totalRepayable - loan.amountPaid),
         first: quote?.firstInterest ?? unpaidInterestInstallments(loan).reduce((sum, installment) => sum + installment.amount, 0), second: quote?.secondInterest ?? 0, secondRequired: quote?.secondRequired ?? false };
@@ -138,7 +140,7 @@ router.get('/:date/events', async (req: AuthRequest, res) => {
     papo: papo.map(entry => ({ ...entry, balance: Math.max(0, entry.totalPayable - entry.amountPaid) })),
     fines, events: events.map(event => ({ ...event, notes: event.notes?.startsWith(historicalInterestPrefix) ? null : event.notes,
       manualInterest: Boolean(event.notes?.startsWith(historicalInterestPrefix)),
-      timing: event.type === 'LOAN_INTEREST_REPAYMENT' ? interestTiming(event) : undefined })),
+      timing: event.type === 'LOAN_INTEREST_REPAYMENT' ? interestTiming(event, weekdayByLoan.get(event.interestLoanId ?? '') ?? group.meetingDayOfWeek) : undefined })),
   });
 });
 

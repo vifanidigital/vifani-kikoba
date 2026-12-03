@@ -17,6 +17,12 @@ export function meetingDayEnd(date: Date) {
 
 export const meetingWeekday = (date: Date) => new Date(date.getTime() + EAT).getUTCDay();
 
+export function followingMeetingDay(date: Date, weekday?: number) {
+  const day = parseMeetingDate(localDate(date))!;
+  if (weekday === undefined || !Number.isInteger(weekday) || weekday < 0 || weekday > 6) return day;
+  return new Date(day.getTime() + ((weekday - meetingWeekday(day) + 7) % 7) * DAY);
+}
+
 export function meetingDateForWeek(start: Date, weekday: number, week: number) {
   if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6 || !Number.isInteger(week) || week < 1) return null;
   const offset = (weekday - meetingWeekday(start) + 7) % 7;

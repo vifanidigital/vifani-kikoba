@@ -1,6 +1,5 @@
-import { currentLoanQuote } from '../lib/loanRepayment';
+import { loadMemberFinance } from '../lib/memberFinance';
 import { subscriptionAccess } from '../lib/subscription';
-import { interestTiming } from '../lib/loanInterest';
 import { Router, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
@@ -95,56 +94,9 @@ router.get('/member-audit/:targetUserId', authenticateToken, async (req: AuthReq
 
     const targetUserId = String(req.params.targetUserId);
 
-    const [sharesAgg, papoAcc, activeLoans, activeTopUps, unpaidFinesAgg, memberInfo, interestLedger, allTopUps, interestDebts] = await Promise.all([
-      prisma.shareRecord.aggregate({
-        where: { groupId, userId: targetUserId },
-        _sum: { sharesCount: true, amountPaid: true, socialFundPaid: true },
-      }),
-      prisma.papoAccount.findUnique({
-        where: { userId_groupId: { userId: targetUserId, groupId } },
-      }),
-      prisma.loan.findMany({
-        where: { groupId, userId: targetUserId, status: { in: ['DISBURSED', 'OVERDUE', 'REPAYMENT_PENDING', 'PENDING'] } },
-      }),
-      prisma.papoTopUp.findMany({
-        where: { groupId, userId: targetUserId, status: { in: ['ACTIVE', 'OVERDUE', 'REPAYMENT_PENDING', 'PENDING'] } },
-      }),
-      prisma.fineRecord.aggregate({
-        where: { groupId, userId: targetUserId, isPaid: false },
-        _sum: { amount: true },
-      }),
-      prisma.groupMember.findUnique({
-        where: { userId_groupId: { userId: targetUserId, groupId } },
-      }),
-      prisma.transaction.findMany({ where: { groupId, userId: targetUserId, type: { in: ['LOAN_INTEREST_REPAYMENT', 'PAPO_INTEREST'] } } }),
-      prisma.papoTopUp.findMany({ where: { groupId, userId: targetUserId } }),
-      prisma.papoInterestDebt.aggregate({ where: { groupId, userId: targetUserId, confirmedAt: null }, _sum: { amount: true } }),
-    ]);
-
-    if (!memberInfo) return res.status(404).json({ error: 'Mwanachama hajapatikana kwenye kikundi hiki.' });
-    const loanDebt = activeLoans.reduce((s, l) => s + (l.status === 'PENDING' ? l.fundedAmount ?? 0 : currentLoanQuote(l)?.dueBalance ?? Math.max(0, l.totalRepayable - l.amountPaid)), 0);
-    const papoTopUpDebt = activeTopUps.reduce((sum, topUp) => sum + (topUp.status === 'PENDING' ? topUp.fundedAmount ?? 0 : Math.max(0, topUp.totalPayable - topUp.amountPaid)), 0);
-    const onTime = interestLedger.filter(row => row.type === 'LOAN_INTEREST_REPAYMENT' && interestTiming(row) === 'ON_TIME').reduce((sum, row) => sum + row.amount, 0);
-    const periodicPapo = interestLedger.filter(row => row.type === 'PAPO_INTEREST').reduce((sum, row) => sum + row.amount, 0);
-    const topUpInterest = allTopUps.reduce((sum, row) => sum + Math.max(0, Math.min(row.amountPaid, row.totalPayable - row.principalAmount)), 0);
-    const personalClaims = (sharesAgg._sum.amountPaid ?? 0) + (sharesAgg._sum.socialFundPaid ?? 0) + (papoAcc?.mandatoryBalance ?? 0) + onTime + Math.floor((periodicPapo + topUpInterest) * 50) / 100;
-    const papoInterestDebt = interestDebts._sum.amount ?? 0;
-    const totalDebt = loanDebt + papoTopUpDebt + papoInterestDebt + (unpaidFinesAgg._sum.amount ?? 0);
-
-    res.json({
-      sharesCount: sharesAgg._sum.sharesCount || 0,
-      sharesValue: sharesAgg._sum.amountPaid || 0,
-      socialFundValue: sharesAgg._sum.socialFundPaid || 0,
-      papoMandatory: papoAcc?.mandatoryBalance || 0,
-      loanDebt,
-      papoTopUpDebt,
-      papoInterestDebt,
-      unpaidFines: unpaidFinesAgg._sum.amount || 0,
-      interestProfit: onTime,
-      personalClaims,
-      totalDebt,
-      netPersonalClaims: personalClaims - totalDebt,
-    });
+    const finance = await prisma.$transaction(tx => loadMemberFinance(tx, groupId, targetUserId), { isolationLevel: 'RepeatableRead', timeout: 20000 });
+    if (!finance) return res.status(404).json({ error: 'Mwanachama hajapatikana kwenye kikundi hiki.' });
+    res.json(finance);
   } catch {
     res.status(500).json({ error: 'Imeshindikana kuvuta taarifa za mwanachama.' });
   }

@@ -138,7 +138,7 @@ export function LoanPaymentPanel({ id, quote, latest, history, mine, chair, stat
     <Text className="text-white">Mtaji uliobaki: {money(quote.principalRemaining)}</Text>
     <Text className="text-slate-200">Riba ya kwanza inayodaiwa: {money(quote.firstInterest)} ({date(quote.firstDue)})</Text>
     <Text className="text-slate-200">Riba ya pili: {money(quote.secondInterest)} ({quote.secondRequired ? 'lazima' : 'hiari kabla ya'} {date(quote.secondDue)})</Text>
-    {latest && <Text className="mt-2 text-white">Marejesho: {values[latest.status] ?? latest.status} - mtaji {money(latest.principal)}, riba {money(latest.first + latest.second)}{latest.reason ? ' - ' + latest.reason : ''}</Text>}
+    {latest && <Text className="mt-2 text-white">Marejesho: {values[latest.status] ?? latest.status} - mtaji {money(latest.principal)}, riba {money(latest.first + latest.second)}{latest.reason && !latest.reason.startsWith('historical-loan-interest:') ? ' · ' + latest.reason : ''}</Text>}
     {chair && latest?.status === 'PENDING' && <>
       <Text className="text-slate-200">Tarehe fedha zilipokelewa (YYYY-MM-DD)</Text>
       <FormTextInput accessibilityLabel="Tarehe ya kupokea fedha" className={inputStyle} value={receiptDate} maxLength={10} onChangeText={setReceivedOn} />
@@ -154,7 +154,8 @@ export function LoanPaymentPanel({ id, quote, latest, history, mine, chair, stat
     </>}
     {history.length > 0 && <Action label={showHistory ? 'Ficha historia ya marejesho' : 'Historia ya marejesho'} onPress={() => setShowHistory(value => !value)} />}
     {showHistory && [...history].reverse().map(payment => <Text key={payment.id} className="mt-1 text-slate-200">
-      {date(payment.receivedAt ?? payment.requestedAt)} - {values[payment.status] ?? payment.status}: {money(payment.principal + payment.first + payment.second)}{payment.reason ? ' - ' + payment.reason : ''}
+      {date(payment.receivedAt ?? payment.requestedAt)} - {values[payment.status] ?? payment.status}: {money(payment.principal + payment.first + payment.second)}{payment.reason?.startsWith('historical-loan-interest:ON_TIME:') ? ' · Riba ya wakati' :
+        payment.reason?.startsWith('historical-loan-interest:LATE:') ? ' · Riba iliyochelewa' : payment.reason ? ' · ' + payment.reason : ''}
     </Text>)}
     {request}
     {error ? <Text accessibilityRole="alert" className="text-rose-200">{error}</Text> : null}

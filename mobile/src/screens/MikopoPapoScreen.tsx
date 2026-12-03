@@ -1,3 +1,4 @@
+import { financeDate, financeStatusLabel } from '../components/MemberFinanceSummary';
 import { byMemberName } from '../utils/byMemberName';
 import { FormTextInput, FormScrollView } from '../components/KeyboardForm';
 import { useFocusEffect } from 'expo-router';
@@ -315,7 +316,7 @@ export default function MikopoPapoScreen() {
                   {dueMenuOpen && papo.data?.dueTopUps?.map(row => (
                     <View key={row.id} className="border-t border-slate-400/40 py-3">
                       <Text className={`font-bold ${textMain}`}>{row.fullName}</Text>
-                      <Text className={textSub}>Tarehe ya mwisho {row.dueDate} · Salio TZS {row.remaining.toLocaleString()}</Text>
+                      <Text className={textSub}>Tarehe ya mwisho {financeDate(row.dueDate)} · Salio TZS {row.remaining.toLocaleString()}</Text>
                       {duePayment?.id === row.id ? (
                         <View className="mt-2 gap-2">
                           <FormTextInput accessibilityLabel="Kiasi kilichopokelewa" keyboardType="decimal-pad" value={duePayment.amount}
@@ -389,7 +390,7 @@ export default function MikopoPapoScreen() {
                               </Text>
                               <View className="bg-amber-100 px-2.5 py-1 rounded-lg">
                                 <Text className="text-[11px] font-bold text-amber-800">
-                                  {t.status === 'REPAYMENT_PENDING' ? 'INASUBIRI UHAKIKI' : t.status}
+                                  {financeStatusLabel(t.status)}
                                 </Text>
                               </View>
                             </View>
@@ -399,7 +400,7 @@ export default function MikopoPapoScreen() {
                             {t.feedback ? <Text className={textMain}>Mrejesho: {t.feedback}</Text> : null}
                             {t.dueDate && (
                               <Text className={`text-xs mt-0.5 ${textSub}`}>
-                                Tarehe ya Kurejesha: <Text className="font-bold">{new Date(t.dueDate).toLocaleDateString('sw-TZ')}</Text> •{' '}
+                                Tarehe ya Kurejesha: <Text className="font-bold">{new Date(t.dueDate).toLocaleDateString('sw-TZ', { timeZone: 'Africa/Dar_es_Salaam' })}</Text> •{' '}
                                 <Text className="text-teal-600 font-bold">Yamebaki Majuma {t.weeksRemaining}</Text>
                               </Text>
                             )}
@@ -565,7 +566,7 @@ export default function MikopoPapoScreen() {
                               l.status === 'OVERDUE' ? 'text-rose-700' : 'text-slate-800'
                             }`}
                           >
-                            {statuses[l.status] ?? l.status}
+                            {statuses[l.status] ?? financeStatusLabel(l.status)}
                           </Text>
                         </View>
                       </View>
@@ -668,8 +669,8 @@ export default function MikopoPapoScreen() {
                       <Text className={'rounded-md px-2 py-1 text-xs font-bold ' + (timely ? 'bg-emerald-100 text-emerald-900' : late ? 'bg-rose-100 text-rose-900' : 'bg-slate-200 text-slate-700')}>{label}</Text>
                     </View>
                     {isLeader && <Text className={'mt-1 text-xs ' + textSub}>{payment.fullName}</Text>}
-                    <Text className={'mt-1 text-xs ' + textSub}>Imelipwa {new Date(payment.paidAt).toLocaleString('sw-TZ')}</Text>
-                    {payment.dueAt && <Text className={'text-xs ' + textSub}>Mwisho wa awamu {new Date(payment.dueAt).toLocaleString('sw-TZ')}</Text>}
+                    <Text className={'mt-1 text-xs ' + textSub}>Imelipwa {new Date(payment.paidAt).toLocaleDateString('sw-TZ', { timeZone: 'Africa/Dar_es_Salaam' })}</Text>
+                    {payment.dueAt && <Text className={'text-xs ' + textSub}>Mwisho wa awamu {new Date(payment.dueAt).toLocaleDateString('sw-TZ', { timeZone: 'Africa/Dar_es_Salaam' })}</Text>}
                   </View>
                 );
               })}

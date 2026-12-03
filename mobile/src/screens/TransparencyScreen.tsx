@@ -88,7 +88,13 @@ export default function TransparencyScreen() {
     ['Nusu ya riba ya Papo uliyolipa', myEst.myPapoInterestRefund],
     ['Sehemu yako sawa ya faida ya kikundi', myEst.estimatedProfitDividend],
     ['Deni la riba ya Papo', -(myEst.myPapoInterestDebt ?? 0)],
-    ['Makato ya madeni mengine na faini', -((myEst.otherDeductions ?? myEst.totalDeductions) - (myEst.myPapoInterestDebt ?? 0))],
+    ...(myEst.myLoanDebt === undefined
+      ? [['Makato ya madeni mengine na faini', -((myEst.otherDeductions ?? myEst.totalDeductions) - (myEst.myPapoInterestDebt ?? 0))] as [string, number]]
+      : [
+        ['Deni la mkopo mkubwa', -myEst.myLoanDebt],
+        ['Deni la Papo ya hiari', -(myEst.myPapoTopUpDebt ?? 0)],
+        ['Faini zinazodaiwa', -(myEst.myUnpaidFines ?? 0)],
+      ] as [string, number][]),
   ] : [];
 
   const handleShareWhatsAppReceipt = async () => {

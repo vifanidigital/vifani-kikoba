@@ -1,5 +1,5 @@
 import { localDate, meetingWeekday, parseMeetingDate } from '../lib/meetingCalendar';
-import { currentLoanQuote } from '../lib/loanRepayment';
+import { loanBalance, topUpBalance } from '../lib/memberFinance';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { papoPayment, outstandingPapoPrincipal } from '../lib/papoPayment';
@@ -58,7 +58,7 @@ router.get('/status', authenticateToken, async (req: AuthRequest, res: Response)
 
     if (!group) return res.status(404).json({ error: 'Kikoba hakijapatikana.' });
 
-    const mandatoryBalance = group.hasPapo ? (papoAcc?.mandatoryBalance || group.mandatoryPapoAmount) : 0;
+    const mandatoryBalance = group.hasPapo ? (papoAcc?.mandatoryBalance ?? group.mandatoryPapoAmount) : 0;
     const rate = group.papoMeetingInterest || 0;
 
     // Hesabu ya Papo zote za hiari zilizo ACTIVE au zinazosubiri uhakiki wa marejesho
@@ -93,13 +93,11 @@ router.get('/status', authenticateToken, async (req: AuthRequest, res: Response)
     });
 
     const interestDebtTotal = interestDebts.reduce((sum, row) => sum + row.amount, 0);
-    const loanDebt = activeLoans.reduce((sum, row) => sum + (row.status === 'PENDING' ? row.fundedAmount ?? 0 :
-      currentLoanQuote(row)?.dueBalance ?? Math.max(0, row.totalRepayable - row.amountPaid)), 0);
-    const topUpDebt = activeList.reduce((sum, row) => sum + Math.max(0, row.totalPayable - row.amountPaid), 0) +
-      myTopUps.filter(row => row.status === 'PENDING').reduce((sum, row) => sum + (row.fundedAmount ?? 0), 0);
+    const loanDebt = activeLoans.reduce((sum, row) => sum + loanBalance(row, group.meetingDayOfWeek), 0);
+    const topUpDebt = myTopUps.reduce((sum, row) => sum + topUpBalance(row), 0);
     res.json({
       interestDebtTotal,
-      totalDebt: loanDebt + topUpDebt + interestDebtTotal + (unpaidFines._sum.amount ?? 0),
+      totalDebt: (papoAcc?.mandatoryBalance ?? mandatoryBalance) + loanDebt + topUpDebt + interestDebtTotal + (unpaidFines._sum.amount ?? 0),
       interestDebts: interestDebts.map(({ id, meetingDate, amount, requestId, reportedPaidAt, feedback }) => ({
         id, meetingDate: localDate(meetingDate), amount, pending: !!requestId,
         paidDate: reportedPaidAt && localDate(reportedPaidAt), feedback,

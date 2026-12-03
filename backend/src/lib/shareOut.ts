@@ -1,9 +1,10 @@
 import { interestTiming } from './loanInterest';
 
 type MemberAmount = { userId: string; amount: number };
-type LoanInterest = MemberAmount & { createdAt: Date; interestDueAt: Date | null; notes?: string | null };
+type LoanInterest = MemberAmount & { createdAt: Date; interestDueAt: Date | null; notes?: string | null; meetingWeekday?: number };
 type Debt = { userId: string; status: string; amountPaid: number };
 type ShareOutInput = {
+  meetingDayOfWeek?: number;
   members: { userId: string; fullName: string; isActive?: boolean }[];
   shares: { userId: string; sharesCount: number; amountPaid: number; socialFundPaid: number }[];
   papoAccounts: { userId: string; mandatoryBalance: number }[];
@@ -30,7 +31,7 @@ export function calculateShareOut(input: ShareOutInput) {
     ledger.set(userId, (ledger.get(userId) ?? 0) + money(amount));
   };
   for (const payment of input.interest) {
-    const timing = interestTiming(payment);
+    const timing = interestTiming(payment, payment.meetingWeekday ?? input.meetingDayOfWeek);
     if (timing === 'ON_TIME') add(timelyByUser, payment.userId, payment.amount);
     else if (timing === 'LATE') lateLoan += money(payment.amount);
     else unknownLoan += money(payment.amount);
@@ -55,18 +56,19 @@ export function calculateShareOut(input: ShareOutInput) {
     const myShares = input.shares.filter(row => row.userId === member.userId);
     const capital = sumMoney(myShares.map(row => row.amountPaid));
     const social = sumMoney(myShares.map(row => row.socialFundPaid));
-    const mandatory = sumMoney(input.papoAccounts.filter(row => row.userId === member.userId).map(row => row.mandatoryBalance));
-    const mandatoryDebt = member.isActive === false ? mandatory : (mandatory || money(input.mandatoryPapoAmount ?? 0));
+    const account = input.papoAccounts.find(row => row.userId === member.userId);
+    const mandatoryDebt = money(account?.mandatoryBalance ?? (member.isActive === false ? 0 : input.mandatoryPapoAmount ?? 0));
     const timely = timelyByUser.get(member.userId) ?? 0;
     const papoPaid = papoByUser.get(member.userId) ?? 0;
     const papoRefund = Math.floor(papoPaid / 2);
     const dividend = member.isActive === false ? 0 : baseDividend + (dividendIndex++ < extraCents ? 1 : 0);
     const papoInterestDebt = sumMoney((input.unpaidPapoInterest ?? []).filter(row => row.userId === member.userId).map(row => row.amount));
-    const debt = papoInterestDebt + sumMoney([
-      ...input.loans.filter(row => row.userId === member.userId && ['DISBURSED','OVERDUE','REPAYMENT_PENDING'].includes(row.status)).map(row => row.totalRepayable - row.amountPaid),
-      ...input.topUps.filter(row => row.userId === member.userId && ['ACTIVE','OVERDUE','REPAYMENT_PENDING'].includes(row.status)).map(row => row.totalPayable - row.amountPaid),
-      ...input.unpaidFines.filter(row => row.userId === member.userId).map(row => row.amount),
-    ]);
+    const loanDebt = sumMoney(input.loans.filter(row => row.userId === member.userId &&
+      ['DISBURSED','OVERDUE','REPAYMENT_PENDING'].includes(row.status)).map(row => row.totalRepayable - row.amountPaid));
+    const topUpDebt = sumMoney(input.topUps.filter(row => row.userId === member.userId &&
+      ['ACTIVE','OVERDUE','REPAYMENT_PENDING'].includes(row.status)).map(row => row.totalPayable - row.amountPaid));
+    const fineDebt = sumMoney(input.unpaidFines.filter(row => row.userId === member.userId).map(row => row.amount));
+    const debt = papoInterestDebt + loanDebt + topUpDebt + fineDebt;
     const gross = capital + social + mandatoryDebt + timely + papoRefund + dividend;
     const net = Math.max(0, gross - mandatoryDebt - debt);
     return {
@@ -77,6 +79,9 @@ export function calculateShareOut(input: ShareOutInput) {
       myPapoMandatory: mandatoryDebt / 100,
       myPapoMandatoryDebt: mandatoryDebt / 100,
       myPapoInterestDebt: papoInterestDebt / 100,
+      myLoanDebt: loanDebt / 100,
+      myPapoTopUpDebt: topUpDebt / 100,
+      myUnpaidFines: fineDebt / 100,
       otherDeductions: debt / 100,
       balanceToCollect: Math.max(0, debt - (gross - mandatoryDebt)) / 100,
       myOnTimeLoanInterest: timely / 100,

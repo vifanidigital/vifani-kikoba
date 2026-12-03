@@ -16,8 +16,8 @@ export function outstandingPapoPrincipal(entry: { principalAmount: number; total
 export function mandatoryPapoBalance(total: number, largeLoansOut: number, optionalPapoOut: number, mandatoryPapoOut: number) {
   return {
     outstanding: mandatoryPapoOut,
-    balanceWithPapo: Math.max(0, total),
-    balanceWithoutPapo: Math.max(0, total - mandatoryPapoOut),
-    cashAvailable: Math.max(0, total - largeLoansOut - optionalPapoOut - mandatoryPapoOut),
+    balanceWithPapo: total,
+    balanceWithoutPapo: total - mandatoryPapoOut,
+    cashAvailable: total - largeLoansOut - optionalPapoOut - mandatoryPapoOut,
   };
 }

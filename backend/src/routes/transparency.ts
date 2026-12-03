@@ -1,4 +1,5 @@
-import { currentLoanQuote } from '../lib/loanRepayment';
+import { canonicalShares } from '../lib/memberFinance';
+import { currentLoanQuote, type RepaymentPlan } from '../lib/loanRepayment';
 import { calculateShareOut } from '../lib/shareOut';
 import { createHash } from 'node:crypto';
 import { Router, Response, NextFunction } from 'express';
@@ -15,7 +16,7 @@ async function loadCycle(db: CycleDb, groupId: string) {
   const where = { groupId };
   const [group, memberships, shares, papoAccounts, fines, loans, topUps, expenses, transactions, terminations, ruleLogs, papoInterestDebts] = await Promise.all([
     db.group.findUnique({ where: { id: groupId }, select: {
-      id: true, name: true, groupType: true, hasPapo: true, mandatoryPapoAmount: true,
+      id: true, name: true, groupType: true, meetingDayOfWeek: true, hasPapo: true, mandatoryPapoAmount: true,
       createdAt: true, cycleStartedAt: true, cycleClosedAt: true, historicalMeetingStart: true,
     } }),
     db.groupMember.findMany({ where, include: { user: { select: { fullName: true } } } }),
@@ -31,15 +32,19 @@ async function loadCycle(db: CycleDb, groupId: string) {
     db.papoInterestDebt.findMany({ where }),
   ]);
   if (!group) return null;
+  const weekdayByLoan = new Map(loans.map(loan => [loan.id, (loan.repaymentPlan as RepaymentPlan | null)?.meetingWeekday]));
   const result = calculateShareOut({
+    meetingDayOfWeek: group.meetingDayOfWeek,
     members: memberships.map(member => ({ userId: member.userId, fullName: member.user.fullName, isActive: member.isActive })),
-    shares, papoAccounts, loans: loans.map(loan => loan.status === 'PENDING' && loan.fundedAmount
+    shares: canonicalShares(shares), papoAccounts, loans: loans.map(loan => loan.status === 'PENDING' && loan.fundedAmount
       ? { ...loan, status: 'DISBURSED', totalRepayable: loan.fundedAmount }
-      : { ...loan, totalRepayable: loan.amountPaid + (currentLoanQuote(loan)?.dueBalance ?? (loan.totalRepayable - loan.amountPaid)) }),
+      : { ...loan, totalRepayable: loan.amountPaid + (currentLoanQuote(loan, new Date(), group.meetingDayOfWeek)?.dueBalance ?? (loan.totalRepayable - loan.amountPaid)) }),
     topUps: topUps.map(t => t.status === 'PENDING' && t.fundedAmount ? { ...t, status: 'ACTIVE', totalPayable: t.fundedAmount } : t),
     mandatoryPapoAmount: group.hasPapo ? group.mandatoryPapoAmount : 0,
     periodicPapo: transactions.filter(row => row.type === 'PAPO_INTEREST'),
-    interest: transactions.filter(row => row.type === 'LOAN_INTEREST_REPAYMENT'),
+    interest: transactions.filter(row => row.type === 'LOAN_INTEREST_REPAYMENT').map(row => ({
+      ...row, meetingWeekday: weekdayByLoan.get(row.interestLoanId ?? ''),
+    })),
     unpaidPapoInterest: papoInterestDebts.filter(row => !row.confirmedAt),
     unpaidFines: fines.filter(row => !row.isPaid),
     paidFines: fines.filter(row => row.isPaid).reduce((sum, row) => sum + row.amount, 0),

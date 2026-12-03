@@ -55,8 +55,8 @@ export async function saveHistoricalEvent(tx: Prisma.TransactionClient, groupId:
   }
   if (kind === 'LOAN_OUT') {
     const loan = await tx.loan.create({ data: { groupId, userId, createdAt: date, disbursedAt: date, principalAmount: amount,
-      fundedAmount: amount, interestRate: 10, repaymentMonths: 2, totalRepayable: Math.round(amount * 110) / 100, repaymentPlan: blankRepaymentPlan,
-      status: 'DISBURSED', guarantorStatus: 'ACCEPTED', dueDate: calendarLoanDue(date, 2), nextInterestDue: calendarLoanDue(date, 1) } });
+      fundedAmount: amount, interestRate: 10, repaymentMonths: 2, totalRepayable: Math.round(amount * 110) / 100, repaymentPlan: { ...blankRepaymentPlan, meetingWeekday: group.historicalMeetingWeekday ?? group.meetingDayOfWeek },
+      status: 'DISBURSED', guarantorStatus: 'ACCEPTED', dueDate: calendarLoanDue(date, 2, group.historicalMeetingWeekday ?? group.meetingDayOfWeek), nextInterestDue: calendarLoanDue(date, 1, group.historicalMeetingWeekday ?? group.meetingDayOfWeek) } });
     await ledger('LOAN_DISBURSEMENT', amount, loan.id);
   } else if (kind === 'PAPO_OUT') {
     const interestRate = group.papoMeetingInterest;
@@ -107,7 +107,7 @@ export async function saveHistoricalEvent(tx: Prisma.TransactionClient, groupId:
     }
     const plan = loan.repaymentPlan as RepaymentPlan;
     if (plan.history?.some(p => new Date(p.receivedAt ?? p.requestedAt) > date)) throw new HistoricalConflict('Ingiza marejesho kwa mpangilio wa tarehe. Mkopo una malipo ya baadaye tayari.');
-    const quote = repaymentQuote(loan.principalAmount, plan, loan.disbursedAt, date);
+    const quote = repaymentQuote(loan.principalAmount, plan, loan.disbursedAt, date, group.meetingDayOfWeek);
     const firstInterest = Math.min(amount, quote.firstInterest);
     const secondInterest = Math.round((amount - firstInterest) * 100) / 100;
     const pay = manualInterest
@@ -123,10 +123,10 @@ export async function saveHistoricalEvent(tx: Prisma.TransactionClient, groupId:
         secondInterestCredit: Math.round(((plan.secondInterestCredit ?? 0) + pay.second) * 100) / 100,
       } : {}),
       history: [...(plan.history ?? []), { ...pay, id, status: 'APPROVED', reason: reference, requestedAt: receivedAt, receivedAt }] };
-    const next = repaymentQuote(loan.principalAmount, updated, loan.disbursedAt, date);
+    const next = repaymentQuote(loan.principalAmount, updated, loan.disbursedAt, date, group.meetingDayOfWeek);
     const amountPaid = Math.round((loan.amountPaid + pay.principal + pay.first + pay.second) * 100) / 100;
     await tx.loan.update({ where: { id: loan.id }, data: { repaymentPlan: updated, amountPaid, totalRepayable: amountPaid + next.dueBalance,
-      status: next.principalRemaining === 0 ? 'PAID' : next.secondRequired ? 'OVERDUE' : 'DISBURSED',
+      status: next.principalRemaining === 0 ? 'PAID' : localDate(date) > localDate(next.secondDue) ? 'OVERDUE' : 'DISBURSED',
       nextInterestDue: next.principalRemaining === 0 ? null : !updated.firstPaid ? next.firstDue : !updated.secondPaid ? next.secondDue : null } });
     await ledger('LOAN_REPAYMENT', pay.principal, loan.id);
     await ledger('LOAN_INTEREST_REPAYMENT', pay.first, loan.id, new Date(meetingDayEnd(quote.firstDue).getTime() - 1));
@@ -164,12 +164,13 @@ export async function correctHistoricalLoan(tx: Prisma.TransactionClient, groupI
   const loan = await tx.loan.findFirst({ where: { id: ledger.interestLoanId, groupId, userId: ledger.userId } });
   if (!loan?.disbursedAt || !loan.repaymentPlan) throw new HistoricalConflict('Rekodi hii ya zamani haiwezi kusahihishwa kupitia fomu hii.');
   const plan = loan.repaymentPlan as RepaymentPlan;
+  const group = await tx.group.findUniqueOrThrow({ where: { id: groupId }, select: { meetingDayOfWeek: true } });
   if (loan.status === 'REPAYMENT_PENDING') throw new HistoricalConflict('Malizia ombi linalosubiri kabla ya kusahihisha rekodi.');
   if (ledger.type === 'LOAN_DISBURSEMENT') {
     if (amount === undefined || amount <= 0) throw new HistoricalConflict('Kiasi cha mkopo lazima kiwe zaidi ya sifuri.');
     if (loan.amountPaid > 0 || plan.history?.length || plan.latest) throw new HistoricalConflict('Mkopo wenye marejesho unahitaji uhakiki wa daftari kabla ya kubadili kiasi au tarehe ya kutolewa.');
     await tx.loan.update({ where: { id: loan.id }, data: {
-      createdAt: after, disbursedAt: after, dueDate: calendarLoanDue(after, 2), nextInterestDue: calendarLoanDue(after, 1),
+      createdAt: after, disbursedAt: after, dueDate: calendarLoanDue(after, 2, plan.meetingWeekday ?? group.meetingDayOfWeek), nextInterestDue: calendarLoanDue(after, 1, plan.meetingWeekday ?? group.meetingDayOfWeek),
       principalAmount: amount, fundedAmount: amount, totalRepayable: Math.round(amount * 110) / 100,
     } });
     const newId = createHash('sha256').update(JSON.stringify([groupId, after.toISOString(), ledger.notes.toLowerCase()])).digest('hex');
@@ -216,7 +217,7 @@ export async function correctHistoricalLoan(tx: Prisma.TransactionClient, groupI
       firstPaid: plan.firstPaid && !latest.first, secondPaid: plan.secondPaid && !latest.second,
     };
     const previousAmount = Math.round((loan.amountPaid - latest.principal - latest.first - latest.second) * 100) / 100;
-    const quote = repaymentQuote(loan.principalAmount, restored, loan.disbursedAt, after);
+    const quote = repaymentQuote(loan.principalAmount, restored, loan.disbursedAt, after, group.meetingDayOfWeek);
     await tx.loan.update({ where: { id: loan.id }, data: {
       status: 'DISBURSED', repaymentPlan: restored, amountPaid: previousAmount,
       totalRepayable: previousAmount + quote.dueBalance,

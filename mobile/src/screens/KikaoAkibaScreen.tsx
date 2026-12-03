@@ -1,3 +1,4 @@
+import MemberFinanceSummary from '../components/MemberFinanceSummary';
 import { meetingDateKey } from '../utils/meetingDate';
 import { byMemberName } from '../utils/byMemberName';
 import MeetingLookup from '../components/MeetingLookup';
@@ -278,10 +279,6 @@ export default function KikaoAkibaScreen() {
 
   const mySharesList = Array.isArray(myHistory?.shares) ? myHistory.shares : [];
   const myFinesList = Array.isArray(myHistory?.fines) ? myHistory.fines : [];
-  const myTotalSharesCount = mySharesList.reduce((s: number, r: any) => s + Number(r.sharesCount || 0), 0);
-  const myTotalSharesValue = mySharesList.reduce((s: number, r: any) => s + Number(r.amountPaid || 0), 0);
-  const myTotalSocial = mySharesList.reduce((s: number, r: any) => s + Number(r.socialFundPaid || 0), 0);
-  const myTotalFines = myFinesList.reduce((s: number, f: any) => s + Number(f.amount || 0), 0);
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className={`flex-1 ${bgClass}`}>
       <View
@@ -721,7 +718,6 @@ export default function KikaoAkibaScreen() {
 
           {(() => {
             const myPapoTxs = Array.isArray(myHistory?.papoInterestTxs) ? myHistory.papoInterestTxs : [];
-            const totalPapoPaid = myPapoTxs.reduce((s: number, tx: any) => s + Number(tx.amount || 0), 0);
 
             const dateKeys = new Set<string>();
             mySharesList.forEach((s: any) => dateKeys.add(meetingDateKey(s.meetingDate)));
@@ -732,38 +728,9 @@ export default function KikaoAkibaScreen() {
 
             return (
               <>
-                <View className={`p-4 rounded-2xl border mb-4 ${cardClass}`}>
-                  <View className="flex-row justify-between py-1.5 border-b border-slate-200/20">
-                    <Text className={`text-xs ${textSub}`}>Jumla ya Hisa Zangu ({myTotalSharesCount}):</Text>
-                    <Text className={`text-xs font-extrabold ${textMain}`}>
-                      TZS {myTotalSharesValue.toLocaleString()}
-                    </Text>
-                  </View>
-                  <View className="flex-row justify-between py-1.5 border-b border-slate-200/20">
-                    <Text className={`text-xs ${textSub}`}>Jumla ya Mfuko Wangu wa Jamii:</Text>
-                    <Text className={`text-xs font-extrabold ${textMain}`}>
-                      TZS {myTotalSocial.toLocaleString()}
-                    </Text>
-                  </View>
-                  <View className="flex-row justify-between py-1.5 border-b border-slate-200/20">
-                    <Text className={`text-xs ${textSub}`}>Jumla ya Riba ya Papo Uliyotoa:</Text>
-                    <Text className="text-xs font-extrabold text-emerald-600">
-                      TZS {totalPapoPaid.toLocaleString()}
-                    </Text>
-                  </View>
-                  <View className="flex-row justify-between py-1.5 border-b border-slate-200/20">
-                    <Text className={`text-xs ${textSub}`}>Salio Langu la Papo ya Lazima:</Text>
-                    <Text className="text-xs font-extrabold text-teal-600">
-                      TZS {Number(myHistory?.papoMandatoryBalance || 0).toLocaleString()}
-                    </Text>
-                  </View>
-                  <View className="flex-row justify-between pt-1.5">
-                    <Text className={`text-xs ${textSub}`}>Jumla ya Faini Zangu:</Text>
-                    <Text className="text-xs font-extrabold text-rose-600">
-                      TZS {myTotalFines.toLocaleString()}
-                    </Text>
-                  </View>
-                </View>
+                {typeof myHistory?.totalDebt === 'number' && <View className={`p-4 rounded-2xl border mb-4 ${cardClass}`}>
+                  <MemberFinanceSummary data={myHistory} dark={isDark} />
+                </View>}
 
                 <Text className={`text-xs font-bold mb-2 ${textMain}`}>
                   Historia ya Vikao Vyangu ({sortedDates.length} Mikutano)

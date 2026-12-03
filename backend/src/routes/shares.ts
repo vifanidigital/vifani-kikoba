@@ -1,3 +1,4 @@
+import { canonicalShares, loadMemberFinance, loanBalance, topUpBalance } from '../lib/memberFinance';
 import { Prisma } from '@prisma/client';
 import { automaticLoanFine, ensureLateLoanFine } from '../lib/lateLoanFine';
 import { createHash } from 'node:crypto';
@@ -28,6 +29,17 @@ function recordingRulesKey(group: Pick<Group, typeof recordingFields[number]>) {
   return createHash('sha256').update(JSON.stringify(recordingFields.map(field => group[field]))).digest('hex');
 }
 
+function cashDisbursed(
+  ledger: { type: string; amount: number; interestLoanId: string | null; notes: string | null }[],
+  legacy: { id: string; principalAmount: number }[],
+  type: 'LOAN_DISBURSEMENT' | 'PAPO_TOPUP_DISBURSEMENT',
+) {
+  const rows = ledger.filter(row => row.type === type);
+  const ids = new Set(rows.map(row => row.interestLoanId ?? row.notes));
+  return rows.reduce((sum, row) => sum + row.amount, 0) +
+    legacy.filter(row => !ids.has(row.id)).reduce((sum, row) => sum + row.principalAmount, 0);
+}
+
 // 1. MUHTASARI WA MFUKO MKUU + MUHTASARI WA KIKAO CHA LEO (DASHBOARD)
 router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
@@ -35,8 +47,8 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
     const startOfToday = parseMeetingDate(localDate(new Date()))!;
 
     const [
-      groupShares,
-      myShares,
+      group,
+      shareRows,
       papoAccounts,
       paidFines,
       unpaidFines,
@@ -45,7 +57,6 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
       interestLedger,
       periodicPapo,
       allExpenses,
-      todayShares,
       todayTransactions,
       todayPaidFines,
       todayUnpaidFines,
@@ -54,9 +65,11 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
       todayExpensesAgg,
       myPapoInterestAgg,
       myUnpaidFinesAgg,
-    ] = await Promise.all([
-      prisma.shareRecord.aggregate({ where: { groupId }, _sum: { amountPaid: true, socialFundPaid: true } }),
-      prisma.shareRecord.aggregate({ where: { groupId, userId }, _sum: { amountPaid: true, sharesCount: true, socialFundPaid: true } }),
+      myPapoInterestDebt,
+      myPapoAccount,
+    ] = await prisma.$transaction([
+      prisma.group.findUniqueOrThrow({ where: { id: groupId }, select: { meetingDayOfWeek: true, hasPapo: true, mandatoryPapoAmount: true } }),
+      prisma.shareRecord.findMany({ where: { groupId } }),
       prisma.papoAccount.aggregate({ where: { groupId }, _sum: { mandatoryBalance: true } }),
       prisma.fineRecord.aggregate({ where: { groupId, isPaid: true }, _sum: { amount: true } }),
       prisma.fineRecord.aggregate({ where: { groupId, isPaid: false }, _sum: { amount: true } }),
@@ -65,31 +78,38 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
       prisma.transaction.findMany({ where: { groupId, type: 'LOAN_INTEREST_REPAYMENT' } }),
       prisma.transaction.aggregate({ where: { groupId, type: 'PAPO_INTEREST' }, _sum: { amount: true } }),
       prisma.groupExpense.aggregate({ where: { groupId }, _sum: { amount: true } }),
-      prisma.shareRecord.aggregate({ where: { groupId, meetingDate: { gte: startOfToday } }, _sum: { amountPaid: true, socialFundPaid: true } }),
       prisma.transaction.findMany({ where: { groupId, createdAt: { gte: startOfToday } } }),
       prisma.fineRecord.aggregate({ where: { groupId, isPaid: true, paidAt: { gte: startOfToday } }, _sum: { amount: true } }),
       prisma.fineRecord.aggregate({ where: { groupId, isPaid: false, createdAt: { gte: startOfToday } }, _sum: { amount: true } }),
-      prisma.loan.aggregate({ where: { groupId, fundedAmount: null, disbursedAt: { gte: startOfToday } }, _sum: { principalAmount: true } }),
-      prisma.papoTopUp.aggregate({ where: { groupId, fundedAmount: null, status: 'ACTIVE', createdAt: { gte: startOfToday } }, _sum: { principalAmount: true } }),
+      prisma.loan.findMany({ where: { groupId, fundedAmount: null, disbursedAt: { gte: startOfToday } }, select: { id: true, principalAmount: true } }),
+      prisma.papoTopUp.findMany({ where: { groupId, fundedAmount: null, status: { in: ['ACTIVE', 'OVERDUE', 'REPAYMENT_PENDING', 'PAID'] }, createdAt: { gte: startOfToday } }, select: { id: true, principalAmount: true } }),
       prisma.groupExpense.aggregate({ where: { groupId, createdAt: { gte: startOfToday } }, _sum: { amount: true } }),
       prisma.transaction.aggregate({ where: { groupId, userId, type: 'PAPO_INTEREST' }, _sum: { amount: true } }),
       prisma.fineRecord.aggregate({ where: { groupId, userId, isPaid: false }, _sum: { amount: true } }),
-    ]);
+      prisma.papoInterestDebt.aggregate({ where: { groupId, userId, confirmedAt: null }, _sum: { amount: true } }),
+      prisma.papoAccount.findUnique({ where: { userId_groupId: { userId, groupId } } }),
+    ], { isolationLevel: 'RepeatableRead' });
 
-    const totalSharesValue = groupShares._sum.amountPaid || 0;
-    const totalSocialFund = groupShares._sum.socialFundPaid || 0;
+    const groupShares = canonicalShares(shareRows);
+    const myShares = groupShares.filter(row => row.userId === userId);
+    const todayShares = groupShares.filter(row => row.meetingDate >= startOfToday);
+    const sumShares = (rows: typeof groupShares, key: 'amountPaid' | 'sharesCount' | 'socialFundPaid') =>
+      rows.reduce((sum, row) => sum + row[key], 0);
+    const totalSharesValue = sumShares(groupShares, 'amountPaid');
+    const totalSocialFund = sumShares(groupShares, 'socialFundPaid');
     const totalPapoMandatory = papoAccounts._sum.mandatoryBalance || 0;
     const totalPaidFines = paidFines._sum.amount || 0;
     const totalUnpaidFines = unpaidFines._sum.amount || 0;
     const totalGroupExpenses = allExpenses._sum.amount || 0;
 
-    const memberShareableLoanProfit = interestLedger.filter(row => interestTiming(row) === 'ON_TIME').reduce((sum, row) => sum + row.amount, 0);
+    const weekdayByLoan = new Map(allLoans.map(loan => [loan.id, (loan.repaymentPlan as RepaymentPlan | null)?.meetingWeekday]));
+    const memberShareableLoanProfit = interestLedger.filter(row => interestTiming(row, weekdayByLoan.get(row.interestLoanId ?? '') ?? group.meetingDayOfWeek) === 'ON_TIME').reduce((sum, row) => sum + row.amount, 0);
     let totalLoanInterestCollected = 0;
     let loansPrincipalOut = 0;
 
     for (const l of allLoans) {
       if (l.status === 'PENDING') { loansPrincipalOut += l.fundedAmount ?? 0; continue; }
-      const modern = currentLoanQuote(l);
+      const modern = currentLoanQuote(l, startOfToday, group.meetingDayOfWeek);
       if (modern) {
         const plan = l.repaymentPlan as RepaymentPlan;
         totalLoanInterestCollected += Math.max(0, l.amountPaid - plan.principalPaid);
@@ -103,7 +123,7 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
       }
     }
 
-    const groupRetainedLoanProfit = interestLedger.filter(row => interestTiming(row) === 'LATE').reduce((sum, row) => sum + row.amount, 0);
+    const groupRetainedLoanProfit = interestLedger.filter(row => interestTiming(row, weekdayByLoan.get(row.interestLoanId ?? '') ?? group.meetingDayOfWeek) === 'LATE').reduce((sum, row) => sum + row.amount, 0);
 
     let papoInterestCollected = periodicPapo._sum.amount ?? 0;
     let papoTopUpOut = 0;
@@ -116,16 +136,11 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
       }
     }
 
-    const myLoansDebt = allLoans.filter(l => l.userId === userId && l.status === 'PENDING').reduce((sum, l) => sum + (l.fundedAmount ?? 0), 0) + allLoans
-      .filter((l) => l.userId === userId && (['DISBURSED', 'OVERDUE', 'REPAYMENT_PENDING'].includes(l.status)))
-      .reduce((s, l) => s + (currentLoanQuote(l)?.dueBalance ?? Math.max(0, (l.totalRepayable || 0) - (l.amountPaid || 0))), 0);
-
-    const myPapoTopUpDebt = allTopUps.filter(t => t.userId === userId && t.status === 'PENDING').reduce((sum, t) => sum + (t.fundedAmount ?? 0), 0) + allTopUps
-      .filter((t) => t.userId === userId && (['ACTIVE', 'OVERDUE', 'REPAYMENT_PENDING'].includes(t.status)))
-      .reduce((s, t) => s + Math.max(0, (t.totalPayable || 0) - (t.amountPaid || 0)), 0);
-
-    const tShares = todayShares._sum.amountPaid || 0;
-    const tSocial = todayShares._sum.socialFundPaid || 0;
+    const myLoansDebt = allLoans.filter(row => row.userId === userId).reduce((sum, row) => sum + loanBalance(row, group.meetingDayOfWeek), 0);
+    const myPapoTopUps = allTopUps.filter(row => row.userId === userId);
+    const myPapoTopUpDebt = myPapoTopUps.reduce((sum, row) => sum + topUpBalance(row), 0);
+    const tShares = sumShares(todayShares, 'amountPaid');
+    const tSocial = sumShares(todayShares, 'socialFundPaid');
     const tPapoInterest = todayTransactions.filter((tx) => tx.type === 'PAPO_INTEREST').reduce((s, tx) => s + tx.amount, 0);
     const tTopUpRepaid = todayTransactions.filter((tx) => tx.type === 'PAPO_TOPUP_REPAYMENT').reduce((s, tx) => s + tx.amount, 0);
     const tPapoTopUpInterestRepaid = todayTransactions.filter(row => row.type === 'PAPO_TOPUP_INTEREST_REPAYMENT').reduce((sum, row) => sum + row.amount, 0);
@@ -134,15 +149,14 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
     const tPaidFines = todayPaidFines._sum.amount || 0;
     const tUnpaidFines = todayUnpaidFines._sum.amount || 0;
 
-    const tLoansLentToday = (todayLoansDisbursed._sum.principalAmount ?? 0) + todayTransactions.filter(row => row.type === 'LOAN_DISBURSEMENT').reduce((sum, row) => sum + row.amount, 0);
-    const tPapoLentToday = (todayTopUpsDisbursed._sum.principalAmount ?? 0) + todayTransactions.filter(row => row.type === 'PAPO_TOPUP_DISBURSEMENT').reduce((sum, row) => sum + row.amount, 0);
+    const tLoansLentToday = cashDisbursed(todayTransactions, todayLoansDisbursed, 'LOAN_DISBURSEMENT');
+    const tPapoLentToday = cashDisbursed(todayTransactions, todayTopUpsDisbursed, 'PAPO_TOPUP_DISBURSEMENT');
     const tExpensesToday = todayExpensesAgg._sum.amount || 0;
 
     const tTotalIn = tShares + tSocial + tPapoInterest + tTopUpRepaid + tPapoTopUpInterestRepaid + tLoanInterestRepaid + tLoanPrincipalRepaid + tPaidFines;
     const tTotalOut = tLoansLentToday + tPapoLentToday + tExpensesToday;
 
-    const totalGroupBalance = Math.max(
-      0,
+    const totalGroupBalance = (
       totalSharesValue +
         totalSocialFund +
         totalPapoMandatory +
@@ -151,19 +165,25 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
         papoInterestCollected -
         totalGroupExpenses
     );
+    const myMandatoryPapoDebt = myPapoAccount?.mandatoryBalance ?? (group.hasPapo ? group.mandatoryPapoAmount : 0);
     const totalLoansOut = loansPrincipalOut + papoTopUpOut;
     const mandatoryPapo = mandatoryPapoBalance(totalGroupBalance, loansPrincipalOut, papoTopUpOut, totalPapoMandatory);
 
     res.json({
       totalGroupBalance,
       cashInHand: mandatoryPapo.cashAvailable,
+      loansPrincipalOut,
+      moneyOutside: totalLoansOut + totalPapoMandatory,
       mandatoryPapo,
       totalLoansOut,
-      mySharesValue: myShares._sum.amountPaid || 0,
-      mySharesCount: myShares._sum.sharesCount || 0,
-      mySocialFundValue: myShares._sum.socialFundPaid || 0,
-      myPapoInterestPaid: myPapoInterestAgg._sum.amount || 0,
-      myLoansDebt,
+      mySharesValue: sumShares(myShares, 'amountPaid'),
+      mySharesCount: sumShares(myShares, 'sharesCount'),
+      mySocialFundValue: sumShares(myShares, 'socialFundPaid'),
+      myPapoInterestPaid: (myPapoInterestAgg._sum.amount ?? 0) + myPapoTopUps.reduce((sum, row) =>
+        sum + (row.status === 'PENDING' ? 0 : Math.max(0, Math.min(row.amountPaid, row.totalPayable - row.principalAmount))), 0),
+      myLoansDebt, myPapoInterestDebt: myPapoInterestDebt._sum.amount ?? 0,
+      myMandatoryPapoDebt,
+      myTotalDebt: myMandatoryPapoDebt + myLoansDebt + myPapoTopUpDebt + (myPapoInterestDebt._sum.amount ?? 0) + (myUnpaidFinesAgg._sum.amount ?? 0),
       myPapoTopUpDebt,
       myUnpaidFinesDebt: myUnpaidFinesAgg._sum.amount || 0,
       breakdown: {
@@ -192,7 +212,7 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
         loansLentToday: tLoansLentToday,
         papoLentToday: tPapoLentToday,
         expensesToday: tExpensesToday,
-        cashInHandToday: Math.max(0, tTotalIn - tTotalOut),
+        cashInHandToday: tTotalIn - tTotalOut,
       },
     });
   } catch {
@@ -220,32 +240,33 @@ router.get('/meeting-lookup', authenticateToken, async (req: AuthRequest, res: R
     const daysFromFirst = first ? (date.getTime() - first.getTime()) / 86400000 : -1;
     const week = daysFromFirst >= 0 && daysFromFirst % 7 === 0 ? daysFromFirst / 7 + 1 : null;
     const window = { gte: date, lt: meetingDayEnd(date) };
-    const [shares, fines, ledger, expenses, oldLoans, oldPapo] = await prisma.$transaction([
-      prisma.shareRecord.findMany({ where: { groupId, meetingDate: window }, select: { userId: true, sharesCount: true, amountPaid: true, socialFundPaid: true, user: { select: { fullName: true } } } }),
+    const [rawShares, fines, ledger, expenses, oldLoans, oldPapo] = await prisma.$transaction([
+      prisma.shareRecord.findMany({ where: { groupId, meetingDate: window }, select: { id: true, createdAt: true, meetingDate: true, userId: true, sharesCount: true, amountPaid: true, socialFundPaid: true, user: { select: { fullName: true } } } }),
       prisma.fineRecord.findMany({ where: { groupId, OR: [{ paidAt: window }, { createdAt: window }] }, select: { amount: true, isPaid: true, paidAt: true, createdAt: true } }),
-      prisma.transaction.findMany({ where: { groupId, createdAt: window }, select: { type: true, amount: true } }),
+      prisma.transaction.findMany({ where: { groupId, createdAt: window }, select: { type: true, amount: true, interestLoanId: true, notes: true } }),
       prisma.groupExpense.aggregate({ where: { groupId, createdAt: window }, _sum: { amount: true }, _count: true }),
-      prisma.loan.aggregate({ where: { groupId, fundedAmount: null, disbursedAt: window }, _sum: { principalAmount: true }, _count: true }),
-      prisma.papoTopUp.aggregate({ where: { groupId, fundedAmount: null, status: { in: ['ACTIVE','OVERDUE','REPAYMENT_PENDING','PAID'] }, createdAt: window }, _sum: { principalAmount: true }, _count: true }),
+      prisma.loan.findMany({ where: { groupId, fundedAmount: null, disbursedAt: window }, select: { id: true, principalAmount: true } }),
+      prisma.papoTopUp.findMany({ where: { groupId, fundedAmount: null, status: { in: ['ACTIVE','OVERDUE','REPAYMENT_PENDING','PAID'] }, createdAt: window }, select: { id: true, principalAmount: true } }),
     ]);
+    const shares = canonicalShares(rawShares);
     const sum = (types: string[]) => ledger.filter(row => types.includes(row.type)).reduce((total, row) => total + row.amount, 0);
     res.json({
       date: localDate(date), week,
       canEdit: role === 'CHAIRPERSON' && !group.cycleClosedAt && date < today &&
         Boolean(shares.length || ledger.some(row => ['LOAN_REPAYMENT', 'LOAN_INTEREST_REPAYMENT', 'LOAN_MISSED'].includes(row.type)) || fines.some(row => row.createdAt >= date && row.createdAt < window.lt) || (group.historicalMeetingStart && week !== null)),
-      hasRecords: Boolean(shares.length || fines.length || ledger.length || expenses._count || oldLoans._count || oldPapo._count),
+      hasRecords: Boolean(shares.length || fines.length || ledger.length || expenses._count || oldLoans.length || oldPapo.length),
       membersRecorded: new Set(shares.map(row => row.userId)).size,
       shares: shares.reduce((total, row) => total + row.amountPaid, 0),
       social: shares.reduce((total, row) => total + row.socialFundPaid, 0),
       papoInterest: sum(['PAPO_INTEREST','PAPO_TOPUP_INTEREST_REPAYMENT']),
       papoRepaid: sum(['PAPO_TOPUP_REPAYMENT']),
-      papoIssued: sum(['PAPO_TOPUP_DISBURSEMENT']) + (oldPapo._sum.principalAmount ?? 0),
-      loanIssued: sum(['LOAN_DISBURSEMENT']) + (oldLoans._sum.principalAmount ?? 0),
+      papoIssued: cashDisbursed(ledger, oldPapo, 'PAPO_TOPUP_DISBURSEMENT'),
+      loanIssued: cashDisbursed(ledger, oldLoans, 'LOAN_DISBURSEMENT'),
       loanPrincipalRepaid: sum(['LOAN_REPAYMENT']), loanInterestRepaid: sum(['LOAN_INTEREST_REPAYMENT']),
       paidFines: fines.filter(row => row.isPaid && row.paidAt && row.paidAt >= date && row.paidAt < window.lt).reduce((total, row) => total + row.amount, 0),
       unpaidFines: fines.filter(row => !row.isPaid).reduce((total, row) => total + row.amount, 0),
       expenses: expenses._sum.amount ?? 0,
-      memberEntries: shares.filter(row => LEADER_ROLES.includes(role) || row.userId === userId).map(({ user: { fullName }, userId: id, ...entry }) => ({ id, fullName, ...entry })),
+      memberEntries: shares.filter(row => LEADER_ROLES.includes(role) || row.userId === userId).map(({ user: { fullName }, userId: id, sharesCount, amountPaid, socialFundPaid }) => ({ id, fullName, sharesCount, amountPaid, socialFundPaid })),
     });
   } catch (error) {
     console.error('Meeting lookup failed', error instanceof Error ? error.name : 'Unknown');
@@ -262,10 +283,7 @@ router.get('/session-data', authenticateToken, async (req: AuthRequest, res: Res
 
     const [
       group,
-      myShares,
-      myFines,
-      myPapo,
-      myPapoTxs,
+      memberFinance,
       membersList,
       allPapoAccs,
       activeTopUps,
@@ -274,10 +292,7 @@ router.get('/session-data', authenticateToken, async (req: AuthRequest, res: Res
       todayTxs,
     ] = await Promise.all([
       prisma.group.findUnique({ where: { id: groupId } }),
-      prisma.shareRecord.findMany({ where: { groupId, userId }, orderBy: { meetingDate: 'desc' } }),
-      prisma.fineRecord.findMany({ where: { groupId, userId }, orderBy: { createdAt: 'desc' } }),
-      prisma.papoAccount.findUnique({ where: { userId_groupId: { userId, groupId } } }),
-      prisma.transaction.findMany({ where: { groupId, userId, type: 'PAPO_INTEREST' }, orderBy: { createdAt: 'desc' } }),
+      prisma.$transaction(tx => loadMemberFinance(tx, groupId, userId), { isolationLevel: 'RepeatableRead', timeout: 20000 }),
       isLeader
         ? prisma.groupMember.findMany({
             where: { groupId, isActive: true },
@@ -313,14 +328,15 @@ router.get('/session-data', authenticateToken, async (req: AuthRequest, res: Res
       { key: 'OTHER', label: 'Faini Nyinginezo', amount: group.otherPenalty },
     ];
 
+    const canonicalToday = canonicalShares(todayShares);
     const formattedMembers = membersList.map((m) => {
       const mId = m.user.id;
       const papoAcc = allPapoAccs.find((p) => p.userId === mId);
-      const mandatoryBal = group.hasPapo ? (papoAcc?.mandatoryBalance || group.mandatoryPapoAmount) : 0;
+      const mandatoryBal = group.hasPapo ? (papoAcc?.mandatoryBalance ?? group.mandatoryPapoAmount) : 0;
       const activeTopUpBal = activeTopUps.filter((t) => t.userId === mId).reduce((s, t) => s + outstandingPapoPrincipal(t), 0);
       const totalPapoInterestDue = group.hasPapo ? Math.round(((mandatoryBal + activeTopUpBal) * (group.papoMeetingInterest || 0)) / 100) : 0;
 
-      const userTodayShare = todayShares.find((s) => s.userId === mId);
+      const userTodayShare = canonicalToday.find((s) => s.userId === mId);
       const userTodayFines = todayFines.filter((f) => f.userId === mId && f.category !== automaticLoanFine);
       const userTodayPapoTx = todayTxs.find((tx) => tx.userId === mId && tx.notes === 'Riba ya Papo kikaoni');
       const recordedToday = Boolean(userTodayShare || userTodayFines.length > 0 || userTodayPapoTx);
@@ -359,12 +375,7 @@ router.get('/session-data', authenticateToken, async (req: AuthRequest, res: Res
         papoMeetingInterest: group.papoMeetingInterest,
         fineCatalog,
       },
-      myHistory: {
-        shares: myShares,
-        fines: myFines,
-        papoInterestTxs: myPapoTxs,
-        papoMandatoryBalance: group.hasPapo ? (myPapo?.mandatoryBalance || group.mandatoryPapoAmount) : 0,
-      },
+      myHistory: memberFinance,
       members: formattedMembers,
     });
   } catch {
@@ -464,7 +475,7 @@ router.post('/record-meeting', authenticateToken, async (req: AuthRequest, res: 
           repaymentPlan: { not: Prisma.DbNull }, disbursedAt: { not: null },
         } });
         for (const loan of loans) {
-          const quote = currentLoanQuote(loan, meetingDate);
+          const quote = currentLoanQuote(loan, meetingDate, settings.meetingDayOfWeek);
           if (!quote) continue;
           if (quote.firstInterest > 0 && await ensureLateLoanFine(tx, loan, quote.firstDue, meetingDate, settings.lateLoanInterestPenalty)) hasAutomaticLoanFine = true;
           if ((quote.principalRemaining > 0 || quote.secondInterest > 0) &&
