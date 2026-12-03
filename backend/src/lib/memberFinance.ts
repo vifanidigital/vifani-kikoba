@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { localDate } from './meetingCalendar';
 import { interestTiming } from './loanInterest';
-import { currentLoanQuote, loanPastDue, type RepaymentPlan } from './loanRepayment';
+import { currentLoanQuote, duplicateLoanStatus, loanPastDue, type RepaymentPlan } from './loanRepayment';
 
 export function canonicalShares<T extends { id: string; userId: string; meetingDate: Date; createdAt: Date }>(rows: T[]) {
   const byDay = new Map<string, T>();
@@ -31,7 +31,7 @@ export async function loadMemberFinance(db: Prisma.TransactionClient, groupId: s
     db.groupMember.findUnique({ where: { groupId_userId: where }, select: { isActive: true } }),
     db.shareRecord.findMany({ where, orderBy: { meetingDate: 'desc' } }),
     db.papoAccount.findUnique({ where: { userId_groupId: where }, select: { mandatoryBalance: true } }),
-    db.loan.findMany({ where, orderBy: { createdAt: 'desc' } }),
+    db.loan.findMany({ where: { ...where, status: { not: duplicateLoanStatus } }, orderBy: { createdAt: 'desc' } }),
     db.papoTopUp.findMany({ where, orderBy: { createdAt: 'desc' } }),
     db.fineRecord.findMany({ where: { ...where, amount: { gt: 0 } }, orderBy: { createdAt: 'desc' } }),
     db.transaction.findMany({ where: { ...where, type: { in: ['PAPO_INTEREST', 'PAPO_TOPUP_INTEREST_REPAYMENT', 'PAPO_TOPUP_REPAYMENT', 'PAPO_TOPUP_DISBURSEMENT', 'LOAN_INTEREST_REPAYMENT', 'LOAN_REPAYMENT', 'LOAN_DISBURSEMENT'] } }, orderBy: { createdAt: 'desc' } }),

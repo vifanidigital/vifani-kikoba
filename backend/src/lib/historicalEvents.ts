@@ -54,6 +54,15 @@ export async function saveHistoricalEvent(tx: Prisma.TransactionClient, groupId:
     first = false;
   }
   if (kind === 'LOAN_OUT') {
+    const sameDisbursements = await tx.transaction.findMany({
+      where: { groupId, userId, type: 'LOAN_DISBURSEMENT', amount, createdAt: { gte: date, lt: meetingDayEnd(date) } },
+      select: { notes: true },
+    });
+    const normalizeReference = (value: string) => value.normalize('NFKC').toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    if (sameDisbursements.some(row => row.notes && normalizeReference(row.notes) === normalizeReference(reference))) {
+      throw new HistoricalConflict('Mkopo wa mwanachama huyu wenye kiasi na rejea hii tayari umeandikwa kwa tarehe hii.');
+    }
     const loan = await tx.loan.create({ data: { groupId, userId, createdAt: date, disbursedAt: date, principalAmount: amount,
       fundedAmount: amount, interestRate: 10, repaymentMonths: 2, totalRepayable: Math.round(amount * 110) / 100, repaymentPlan: { ...blankRepaymentPlan, meetingWeekday: group.historicalMeetingWeekday ?? group.meetingDayOfWeek },
       status: 'DISBURSED', guarantorStatus: 'ACCEPTED', dueDate: calendarLoanDue(date, 2, group.historicalMeetingWeekday ?? group.meetingDayOfWeek), nextInterestDue: calendarLoanDue(date, 1, group.historicalMeetingWeekday ?? group.meetingDayOfWeek) } });

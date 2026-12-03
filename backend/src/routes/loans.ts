@@ -1,5 +1,5 @@
 import { fundingInput, fundingOrder, fundingEntry, recordFunding } from '../lib/loanFunding';
-import { calendarLoanDue, currentLoanQuote, loanPastDue, blankRepaymentPlan, RepaymentPlan } from '../lib/loanRepayment';
+import { calendarLoanDue, currentLoanQuote, duplicateLoanStatus, loanPastDue, blankRepaymentPlan, RepaymentPlan } from '../lib/loanRepayment';
 import loanQueue, { takeLoanTurn, LoanConflict, LoanQueue, lockLoanGroup } from './loanQueue';
 import loanPayments from './loanPayments';
 import { canonicalShares } from '../lib/memberFinance';
@@ -25,7 +25,7 @@ router.get('/', authenticateToken, async (req: AuthRequest, res: Response) => {
       prisma.groupMember.findUnique({ where: { userId_groupId: { userId, groupId } } }),
       prisma.shareRecord.findMany({ where: { groupId, userId } }),
       prisma.loan.findMany({
-        where: { groupId },
+        where: { groupId, status: { not: duplicateLoanStatus } },
         include: {
           user: { select: { id: true, fullName: true, phone: true } },
           guarantor: { select: { id: true, fullName: true, phone: true } },
@@ -136,7 +136,7 @@ router.get('/dashboard-feed', authenticateToken, async (req: AuthRequest, res: R
         include: { user: { select: { fullName: true } }, guarantor: { select: { fullName: true } } },
         orderBy: { disbursedAt: 'desc' },
       }),
-      prisma.loan.findMany({ where: { groupId, userId }, orderBy: { createdAt: 'desc' }, take: 12,
+      prisma.loan.findMany({ where: { groupId, userId, status: { not: duplicateLoanStatus } }, orderBy: { createdAt: 'desc' }, take: 12,
         select: { id: true, feedback: true, repaymentPlan: true } }),
       prisma.papoTopUp.findMany({ where: { groupId, userId, feedback: { not: null } }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, feedback: true } }),
       prisma.group.findUnique({ where: { id: groupId }, select: { loanQueue: true, meetingDayOfWeek: true } }),

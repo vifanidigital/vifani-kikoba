@@ -2,6 +2,7 @@ import { addMonths } from './subscription';
 import { followingMeetingDay, localDate } from './meetingCalendar';
 
 export const loanRate = 10;
+export const duplicateLoanStatus = 'VOID_DUPLICATE';
 const round = (amount: number) => Math.round(amount * 100) / 100;
 export const calendarLoanDue = (disbursedAt: Date, months: number, weekday?: number) => {
   const calendar = new Date(localDate(disbursedAt) + 'T00:00:00Z');

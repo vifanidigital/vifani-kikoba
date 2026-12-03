@@ -6,7 +6,7 @@ import type { Group } from '@prisma/client';
 import { z } from 'zod';
 import { lockLoanGroup, LoanConflict } from './loanQueue';
 import { mandatoryPapoBalance, outstandingPapoPrincipal } from '../lib/papoPayment';
-import { currentLoanQuote, RepaymentPlan } from '../lib/loanRepayment';
+import { currentLoanQuote, duplicateLoanStatus, RepaymentPlan } from '../lib/loanRepayment';
 import historicalMeetings from './historicalMeetings';
 import { localDate, meetingDateForWeek, meetingDayEnd, parseMeetingDate } from '../lib/meetingCalendar';
 import { interestTiming } from '../lib/loanInterest';
@@ -73,7 +73,7 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
       prisma.papoAccount.aggregate({ where: { groupId }, _sum: { mandatoryBalance: true } }),
       prisma.fineRecord.aggregate({ where: { groupId, isPaid: true }, _sum: { amount: true } }),
       prisma.fineRecord.aggregate({ where: { groupId, isPaid: false }, _sum: { amount: true } }),
-      prisma.loan.findMany({ where: { groupId } }),
+      prisma.loan.findMany({ where: { groupId, status: { not: duplicateLoanStatus } } }),
       prisma.papoTopUp.findMany({ where: { groupId } }),
       prisma.transaction.findMany({ where: { groupId, type: 'LOAN_INTEREST_REPAYMENT' } }),
       prisma.transaction.aggregate({ where: { groupId, type: 'PAPO_INTEREST' }, _sum: { amount: true } }),
@@ -81,7 +81,7 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
       prisma.transaction.findMany({ where: { groupId, createdAt: { gte: startOfToday } } }),
       prisma.fineRecord.aggregate({ where: { groupId, isPaid: true, paidAt: { gte: startOfToday } }, _sum: { amount: true } }),
       prisma.fineRecord.aggregate({ where: { groupId, isPaid: false, createdAt: { gte: startOfToday } }, _sum: { amount: true } }),
-      prisma.loan.findMany({ where: { groupId, fundedAmount: null, disbursedAt: { gte: startOfToday } }, select: { id: true, principalAmount: true } }),
+      prisma.loan.findMany({ where: { groupId, status: { not: duplicateLoanStatus }, fundedAmount: null, disbursedAt: { gte: startOfToday } }, select: { id: true, principalAmount: true } }),
       prisma.papoTopUp.findMany({ where: { groupId, fundedAmount: null, status: { in: ['ACTIVE', 'OVERDUE', 'REPAYMENT_PENDING', 'PAID'] }, createdAt: { gte: startOfToday } }, select: { id: true, principalAmount: true } }),
       prisma.groupExpense.aggregate({ where: { groupId, createdAt: { gte: startOfToday } }, _sum: { amount: true } }),
       prisma.transaction.aggregate({ where: { groupId, userId, type: 'PAPO_INTEREST' }, _sum: { amount: true } }),
@@ -245,7 +245,7 @@ router.get('/meeting-lookup', authenticateToken, async (req: AuthRequest, res: R
       prisma.fineRecord.findMany({ where: { groupId, OR: [{ paidAt: window }, { createdAt: window }] }, select: { amount: true, isPaid: true, paidAt: true, createdAt: true } }),
       prisma.transaction.findMany({ where: { groupId, createdAt: window }, select: { type: true, amount: true, interestLoanId: true, notes: true } }),
       prisma.groupExpense.aggregate({ where: { groupId, createdAt: window }, _sum: { amount: true }, _count: true }),
-      prisma.loan.findMany({ where: { groupId, fundedAmount: null, disbursedAt: window }, select: { id: true, principalAmount: true } }),
+      prisma.loan.findMany({ where: { groupId, status: { not: duplicateLoanStatus }, fundedAmount: null, disbursedAt: window }, select: { id: true, principalAmount: true } }),
       prisma.papoTopUp.findMany({ where: { groupId, fundedAmount: null, status: { in: ['ACTIVE','OVERDUE','REPAYMENT_PENDING','PAID'] }, createdAt: window }, select: { id: true, principalAmount: true } }),
     ]);
     const shares = canonicalShares(rawShares);
