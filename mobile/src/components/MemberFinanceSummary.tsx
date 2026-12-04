@@ -1,3 +1,4 @@
+import { formulaOptions } from '../utils/shareOutFormulas';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
@@ -6,7 +7,7 @@ type DebtEntry = { id: string; principal: number; amountPaid: number; balance: n
 type PaymentEntry = { id: string; date: string; type: string; amount: number; timing: string | null };
 type FineEntry = { id: string; reason: string; amount: number; isPaid: boolean; createdAt: string };
 type Finance = {
-  sharesCount: number; sharesValue: number; socialFundValue: number; papoMandatory: number;
+  shareOutFormula?: string; sharesCount: number; sharesValue: number; socialFundValue: number; papoMandatory: number;
   loanDebt: number; papoTopUpDebt: number; papoInterestDebt: number; papoInterestPaid: number;
   paidFines: number; unpaidFines: number; interestProfit: number; lateInterest: number;
   totalDebt: number; personalClaims: number; netPersonalClaims: number;
@@ -62,7 +63,9 @@ export default function MemberFinanceSummary({ data, dark }: { data: Finance; da
       id: row.id, title: row.reason, detail: financeDate(row.createdAt) + ' · ' + shillings(row.amount) + (row.isPaid ? ' · Imelipwa' : ' · Inadaiwa'),
     })) },
   ];
+  const formula = formulaOptions.find(option => option.id === data.shareOutFormula);
   return <View className="gap-1">
+    {formula && <Text className={'mb-1 text-xs font-bold ' + color}>Mgawo wa mzunguko · {formula.name}</Text>}
     {rows.map(([label, value]) => <View key={label} className="flex-row justify-between gap-2 border-b border-slate-400/30 py-1.5">
       <Text className={'flex-1 text-xs ' + color}>{label}</Text>
       <Text className={'text-xs font-bold ' + color}>{shillings(value)}</Text>

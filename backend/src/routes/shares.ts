@@ -243,13 +243,21 @@ router.get('/meeting-lookup', authenticateToken, async (req: AuthRequest, res: R
     const [rawShares, fines, ledger, expenses, oldLoans, oldPapo] = await prisma.$transaction([
       prisma.shareRecord.findMany({ where: { groupId, meetingDate: window }, select: { id: true, createdAt: true, meetingDate: true, userId: true, sharesCount: true, amountPaid: true, socialFundPaid: true, user: { select: { fullName: true } } } }),
       prisma.fineRecord.findMany({ where: { groupId, OR: [{ paidAt: window }, { createdAt: window }] }, select: { amount: true, isPaid: true, paidAt: true, createdAt: true } }),
-      prisma.transaction.findMany({ where: { groupId, createdAt: window }, select: { type: true, amount: true, interestLoanId: true, notes: true } }),
+      prisma.transaction.findMany({ where: { groupId, createdAt: window }, select: { type: true, amount: true, interestLoanId: true, notes: true, userId: true, user: { select: { fullName: true } } } }),
       prisma.groupExpense.aggregate({ where: { groupId, createdAt: window }, _sum: { amount: true }, _count: true }),
       prisma.loan.findMany({ where: { groupId, status: { not: duplicateLoanStatus }, fundedAmount: null, disbursedAt: window }, select: { id: true, principalAmount: true } }),
       prisma.papoTopUp.findMany({ where: { groupId, fundedAmount: null, status: { in: ['ACTIVE','OVERDUE','REPAYMENT_PENDING','PAID'] }, createdAt: window }, select: { id: true, principalAmount: true } }),
     ]);
     const shares = canonicalShares(rawShares);
     const sum = (types: string[]) => ledger.filter(row => types.includes(row.type)).reduce((total, row) => total + row.amount, 0);
+    const memberRows = new Map(shares.map(({ user, userId: id, sharesCount, amountPaid, socialFundPaid }) =>
+      [id, { id, fullName: user.fullName, sharesCount, amountPaid, socialFundPaid, papoInterest: 0 }]));
+    for (const row of ledger) {
+      if (!['PAPO_INTEREST', 'PAPO_TOPUP_INTEREST_REPAYMENT'].includes(row.type)) continue;
+      const entry = memberRows.get(row.userId) ?? { id: row.userId, fullName: row.user.fullName, sharesCount: 0, amountPaid: 0, socialFundPaid: 0, papoInterest: 0 };
+      entry.papoInterest += row.amount;
+      memberRows.set(row.userId, entry);
+    }
     res.json({
       date: localDate(date), week,
       canEdit: role === 'CHAIRPERSON' && !group.cycleClosedAt && date < today &&
@@ -266,7 +274,7 @@ router.get('/meeting-lookup', authenticateToken, async (req: AuthRequest, res: R
       paidFines: fines.filter(row => row.isPaid && row.paidAt && row.paidAt >= date && row.paidAt < window.lt).reduce((total, row) => total + row.amount, 0),
       unpaidFines: fines.filter(row => !row.isPaid).reduce((total, row) => total + row.amount, 0),
       expenses: expenses._sum.amount ?? 0,
-      memberEntries: shares.filter(row => LEADER_ROLES.includes(role) || row.userId === userId).map(({ user: { fullName }, userId: id, sharesCount, amountPaid, socialFundPaid }) => ({ id, fullName, sharesCount, amountPaid, socialFundPaid })),
+      memberEntries: [...memberRows.values()].filter(row => LEADER_ROLES.includes(role) || row.id === userId),
     });
   } catch (error) {
     console.error('Meeting lookup failed', error instanceof Error ? error.name : 'Unknown');

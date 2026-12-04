@@ -1,4 +1,4 @@
-import { byMemberName } from '../utils/byMemberName';
+import MeetingContributionTable from './MeetingContributionTable';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,7 +12,7 @@ type Meeting = {
   date: string; week: number | null; hasRecords: boolean; membersRecorded: number;
   shares: number; social: number; papoInterest: number; papoRepaid: number; papoIssued: number;
   loanIssued: number; loanPrincipalRepaid: number; loanInterestRepaid: number; paidFines: number; unpaidFines: number; expenses: number; canEdit?: boolean;
-  memberEntries: { id: string; fullName: string; sharesCount: number; amountPaid: number; socialFundPaid: number }[];
+  memberEntries: { id: string; fullName: string; sharesCount: number; amountPaid: number; socialFundPaid: number; papoInterest?: number }[];
 };
 const fields = [
   ['shares', 'Hisa'], ['social', 'Jamii'], ['papoInterest', 'Riba ya Papo'], ['papoIssued', 'Papo iliyotolewa'],
@@ -81,9 +81,7 @@ export default function MeetingLookup({ refresh }: { refresh: () => Promise<void
         {!meeting.hasRecords ? <Text className={color}>Hakuna rekodi zilizohifadhiwa kwa tarehe hii.</Text> : <>
           <Text className={'mb-2 ' + color}>Walio na rekodi ya hisa au Jamii: {meeting.membersRecorded}</Text>
           {fields.map(([key, label]) => <Text key={key} className={'py-1 ' + color}>{label}: {money(meeting[key])}</Text>)}
-          {byMemberName(meeting.memberEntries, member => member.fullName).map((entry, index) => <Text key={entry.id + '-' + index} className={'mt-2 font-bold ' + color}>
-            {entry.fullName} · Hisa {entry.sharesCount} ({money(entry.amountPaid)}) · Jamii {money(entry.socialFundPaid)}
-          </Text>)}
+          <MeetingContributionTable entries={meeting.memberEntries} dark={isDark} />
         </>}
         {meeting.canEdit && <Pressable accessibilityRole="button" accessibilityState={{ expanded: editing }}
           onPress={() => setEditing(value => !value)} className="my-3 self-start flex-row items-center gap-2 rounded-xl bg-teal-800 px-4 py-3">

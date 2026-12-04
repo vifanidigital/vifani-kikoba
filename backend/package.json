@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "npx prisma generate && npx prisma db push && tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "reminders:sms": "node dist/jobs/sendSmsReminders.js"
   },
   "keywords": [],
   "type": "commonjs",

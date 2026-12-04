@@ -1,6 +1,7 @@
+import { z } from 'zod';
 import { canonicalShares } from '../lib/memberFinance';
 import { currentLoanQuote, type RepaymentPlan } from '../lib/loanRepayment';
-import { calculateShareOut } from '../lib/shareOut';
+import { calculateShareOut, shareOutFormulas, type ShareOutFormula } from '../lib/shareOut';
 import { createHash } from 'node:crypto';
 import { Router, Response, NextFunction } from 'express';
 import { Prisma, PrismaClient } from '@prisma/client';
@@ -17,7 +18,7 @@ async function loadCycle(db: CycleDb, groupId: string) {
   const [group, memberships, shares, papoAccounts, fines, loans, topUps, expenses, transactions, terminations, ruleLogs, papoInterestDebts] = await Promise.all([
     db.group.findUnique({ where: { id: groupId }, select: {
       id: true, name: true, groupType: true, meetingDayOfWeek: true, hasPapo: true, mandatoryPapoAmount: true,
-      createdAt: true, cycleStartedAt: true, cycleClosedAt: true, historicalMeetingStart: true,
+      shareOutFormula: true, createdAt: true, cycleStartedAt: true, cycleClosedAt: true, historicalMeetingStart: true,
     } }),
     db.groupMember.findMany({ where, include: { user: { select: { fullName: true } } } }),
     db.shareRecord.findMany({ where }),
@@ -33,7 +34,9 @@ async function loadCycle(db: CycleDb, groupId: string) {
   ]);
   if (!group) return null;
   const weekdayByLoan = new Map(loans.map(loan => [loan.id, (loan.repaymentPlan as RepaymentPlan | null)?.meetingWeekday]));
+  const formula = z.enum(shareOutFormulas).parse(group.shareOutFormula);
   const result = calculateShareOut({
+    formula,
     meetingDayOfWeek: group.meetingDayOfWeek,
     members: memberships.map(member => ({ userId: member.userId, fullName: member.user.fullName, isActive: member.isActive })),
     shares: canonicalShares(shares), papoAccounts, loans: loans.map(loan => loan.status === 'PENDING' && loan.fundedAmount
@@ -50,12 +53,12 @@ async function loadCycle(db: CycleDb, groupId: string) {
     paidFines: fines.filter(row => row.isPaid).reduce((sum, row) => sum + row.amount, 0),
     expenses: expenses.reduce((sum, row) => sum + row.amount, 0),
   });
-  return { group, result, records: { memberships, shares, papoAccounts, fines, loans, topUps, expenses, transactions, terminations, ruleLogs, papoInterestDebts } };
+  return { group, formula, result, records: { memberships, shares, papoAccounts, fines, loans, topUps, expenses, transactions, terminations, ruleLogs, papoInterestDebts } };
 }
 
 const supported = (type: string) => ['KIKOBA', 'SHARES', 'VICOBA'].includes(type.trim().toUpperCase());
 const previewId = (cycle: NonNullable<Awaited<ReturnType<typeof loadCycle>>>) =>
-  createHash('sha256').update(JSON.stringify([cycle.result, cycle.records.loans.map(row => row.id + row.status).sort(), cycle.records.topUps.map(row => row.id + row.status).sort()])).digest('hex');
+  createHash('sha256').update(JSON.stringify([cycle.formula, cycle.result, cycle.records.loans.map(row => row.id + row.status).sort(), cycle.records.topUps.map(row => row.id + row.status).sort()])).digest('hex');
 
 router.get('/share-out', authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
@@ -69,7 +72,7 @@ router.get('/share-out', authenticateToken, async (req: AuthRequest, res: Respon
       ...cycle.result,
       membersPayout: myEstimate ? [myEstimate] : [],
       myEstimate,
-      calculation: 'KIKOBA_EQUAL_V1',
+      calculation: cycle.formula,
       cycleClosedAt: cycle.group.cycleClosedAt,
       closePreview: chair && !cycle.group.cycleClosedAt ? { token: previewId(cycle), members: cycle.result.membersPayout } : null,
     });
@@ -77,6 +80,25 @@ router.get('/share-out', authenticateToken, async (req: AuthRequest, res: Respon
     console.error('Share-out calculation failed', error instanceof Prisma.PrismaClientKnownRequestError ? { code: error.code, column: error.meta?.column, table: error.meta?.table } : error instanceof Error ? error.name : 'Unknown');
     res.status(500).json({ error: 'Imeshindikana kukokotoa mgawo wa mwisho wa mzunguko.' });
   }
+});
+
+router.put('/share-out/formula', authenticateToken, async (req: AuthRequest, res: Response) => {
+  const { groupId, userId, role } = req.user!;
+  if (role !== 'CHAIRPERSON') return res.sendStatus(403);
+  const input = z.object({ formula: z.enum(shareOutFormulas) }).safeParse(req.body);
+  if (!input.success) return res.status(400).json({ error: 'Chagua aina halali ya mgawo.' });
+  const formula: ShareOutFormula = input.data.formula;
+  await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "Group" WHERE id = ${groupId} FOR UPDATE`;
+    const group = await tx.group.findUniqueOrThrow({ where: { id: groupId }, select: { groupType: true, cycleClosedAt: true, shareOutFormula: true } });
+    if (group.cycleClosedAt || !supported(group.groupType)) throw new CycleConflict('Mgawo wa mzunguko huu hauwezi kubadilishwa.');
+    if (group.shareOutFormula === formula) return;
+    const actor = await tx.user.findUnique({ where: { id: userId }, select: { fullName: true } });
+    await tx.group.update({ where: { id: groupId }, data: { shareOutFormula: formula } });
+    const labels = { KIKOBA_EQUAL_V1: 'Nusu ya riba ya Papo binafsi', KIKOBA_FULL_POOL_V1: 'Faida kwa usawa', VICOBA_SHARES_V1: 'VICOBA kwa uwiano wa hisa' };
+    await tx.ruleChangeLog.create({ data: { groupId, changedBy: actor?.fullName ?? 'Mwenyekiti', summary: 'Aina ya mgawo wa mzunguko imebadilishwa kuwa ' + labels[formula] } });
+  }, { timeout: 20000 });
+  res.json({ message: 'Aina ya mgawo imehifadhiwa kwa mzunguko huu.' });
 });
 
 router.get('/cycles', authenticateToken, async (req: AuthRequest, res) => {
@@ -94,7 +116,7 @@ router.get('/cycles/:id', authenticateToken, async (req: AuthRequest, res) => {
   const archive = await prisma.cycleArchive.findFirst({ where: { id: String(req.params.id), groupId: req.user!.groupId } });
   if (!archive) return res.status(404).json({ error: 'Kumbukumbu haikupatikana.' });
   const snapshot = archive.snapshot as unknown as NonNullable<Awaited<ReturnType<typeof loadCycle>>>;
-  res.json({ id: archive.id, startedAt: archive.startedAt, closedAt: archive.closedAt, groupName: snapshot.group.name, result: snapshot.result });
+  res.json({ id: archive.id, startedAt: archive.startedAt, closedAt: archive.closedAt, groupName: snapshot.group.name, calculation: snapshot.formula ?? 'KIKOBA_EQUAL_V1', result: snapshot.result });
 });
 
 router.post('/cycles/close', authenticateToken, async (req: AuthRequest, res) => {
@@ -110,6 +132,7 @@ router.post('/cycles/close', authenticateToken, async (req: AuthRequest, res) =>
       throw new CycleConflict('Malizia maombi yaliyopokea fedha kwa sehemu kabla ya kufunga mzunguko.');
     }
     if (cycle.records.papoInterestDebts.some(row => !row.confirmedAt)) throw new CycleConflict('Thibitisha malipo ya madeni yote ya riba ya Papo kabla ya kufunga mzunguko.');
+    if (cycle.result.groupPool.unallocatedProfit > 0) throw new CycleConflict('Kuna faida ambayo haijapata wanachama wenye sifa za kugawiwa.');
     if (req.body.token !== previewId(cycle)) throw new CycleConflict('Taarifa za mgao zimebadilika. Pakia upya na uzihakiki.');
     const closedAt = new Date();
     await tx.cycleArchive.create({ data: {
@@ -134,7 +157,7 @@ router.post('/cycles/restart', authenticateToken, async (req: AuthRequest, res) 
     const archive = await tx.cycleArchive.findFirst({ where: { groupId, closedAt: group.cycleClosedAt }, select: { id: true } });
     if (!archive) throw new CycleConflict('Kumbukumbu ya mzunguko haijathibitishwa.');
     await tx.group.update({ where: { id: groupId }, data: {
-      cycleStartedAt: new Date(), cycleClosedAt: null, historicalMeetingStart: null, historicalMeetingWeekday: null,
+      cycleStartedAt: new Date(), shareOutFormula: 'KIKOBA_EQUAL_V1', cycleClosedAt: null, historicalMeetingStart: null, historicalMeetingWeekday: null,
       loanQueue: Prisma.DbNull,
     } });
     await tx.loanApproval.deleteMany({ where: { loan: where } });

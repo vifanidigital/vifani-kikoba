@@ -52,6 +52,7 @@ model Group {
   meetingVenue        String?
   cycleStartedAt DateTime?
   cycleClosedAt DateTime?
+  shareOutFormula String @default("KIKOBA_EQUAL_V1")
   cycleArchives CycleArchive[]
   loanQueue Json?
   cycleMonths         Int      @default(12)
@@ -340,4 +341,13 @@ model AccountDeletionRequest {
   userId String @id
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
+}
+
+model SmsReminder {
+  id          String   @id
+  sentAt      DateTime?
+  leasedUntil DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
 }

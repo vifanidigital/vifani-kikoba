@@ -54,7 +54,7 @@ const cycleMember = z.object({
   otherDeductions: z.number(), payoutAfterPapoRepayment: z.number(), netPayout: z.number(), grossPayout: z.number(), balanceToCollect: z.number(),
 });
 const equalShareOut = z.object({
-  calculation: z.literal('KIKOBA_EQUAL_V1'),
+  calculation: z.enum(['KIKOBA_EQUAL_V1', 'KIKOBA_FULL_POOL_V1', 'VICOBA_SHARES_V1']),
   cycleClosedAt: z.string().nullish(),
   closePreview: z.object({ token: z.string(), members: z.array(cycleMember) }).nullish(),
   myEstimate: z.object({
@@ -66,7 +66,7 @@ const equalShareOut = z.object({
   groupPool: z.object({
     memberCount: z.number(), papoInterestPool: z.number(), lateLoanInterestPool: z.number(),
     finesPool: z.number(), expenses: z.number(), totalDistributableProfit: z.number(),
-    unclassifiedLoanInterest: z.number(), expenseShortfall: z.number(),
+    unclassifiedLoanInterest: z.number(), expenseShortfall: z.number(), unallocatedProfit: z.number().optional(),
   }),
 });
 

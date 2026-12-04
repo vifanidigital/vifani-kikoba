@@ -1,3 +1,4 @@
+import MeetingContributionTable from './MeetingContributionTable';
 import { byMemberName } from '../utils/byMemberName';
 import HistoricalEvents from './HistoricalEvents';
 import { useEffect, useState } from 'react';
@@ -203,6 +204,11 @@ export default function HistoricalMeetings({ refresh, date }: { refresh: () => P
           {session && (
             <View className="mt-4">
               <Text className={'mb-2 font-bold ' + textColor}>Kikao cha {picked}</Text>
+              <MeetingContributionTable dark={isDark} entries={session.members.flatMap(member => member.record ? [{
+                id: member.userId, fullName: member.fullName, sharesCount: member.record.sharesCount,
+                amountPaid: member.record.amountPaid, socialFundPaid: member.record.socialFundPaid,
+                papoInterest: member.record.papoInterestPaid,
+              }] : [])} />
               <HistoricalEvents key={picked} date={picked} members={session.members} hasPapo={session.hasPapo} refresh={refresh} />
               {byMemberName(session.members, member => member.fullName).map(member => (
                 <View key={member.userId} className="mb-2 rounded-xl border border-slate-400 p-3">

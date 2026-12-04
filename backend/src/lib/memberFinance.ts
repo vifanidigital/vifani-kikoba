@@ -27,7 +27,7 @@ export function topUpBalance(row: { status: string; fundedAmount: number | null;
 export async function loadMemberFinance(db: Prisma.TransactionClient, groupId: string, userId: string) {
   const where = { groupId, userId };
   const [group, member, shares, account, loans, topUps, fines, ledger, interestDebts] = await Promise.all([
-    db.group.findUniqueOrThrow({ where: { id: groupId }, select: { meetingDayOfWeek: true, hasPapo: true, mandatoryPapoAmount: true } }),
+    db.group.findUniqueOrThrow({ where: { id: groupId }, select: { meetingDayOfWeek: true, hasPapo: true, mandatoryPapoAmount: true, shareOutFormula: true } }),
     db.groupMember.findUnique({ where: { groupId_userId: where }, select: { isActive: true } }),
     db.shareRecord.findMany({ where, orderBy: { meetingDate: 'desc' } }),
     db.papoAccount.findUnique({ where: { userId_groupId: where }, select: { mandatoryBalance: true } }),
@@ -55,10 +55,10 @@ export async function loadMemberFinance(db: Prisma.TransactionClient, groupId: s
   const lateInterest = payments.filter(row => row.timing === 'LATE').reduce((sum, row) => sum + row.amount, 0);
   const papoInterestPaid = payments.filter(row => row.type === 'PAPO_INTEREST').reduce((sum, row) => sum + row.amount, 0) +
     topUps.filter(row => row.status !== 'PENDING').reduce((sum, row) => sum + Math.max(0, Math.min(row.amountPaid, row.totalPayable - row.principalAmount)), 0);
-  const personalClaims = sharesValue + socialFundValue + papoMandatory + interestProfit + Math.floor(papoInterestPaid * 50) / 100;
+  const personalClaims = sharesValue + socialFundValue + papoMandatory + interestProfit + (group.shareOutFormula === 'KIKOBA_EQUAL_V1' ? Math.floor(papoInterestPaid * 50) / 100 : 0);
   const totalDebt = loanDebt + papoTopUpDebt + papoInterestDebt + unpaidFines + papoMandatory;
   return {
-    sharesCount, sharesValue, socialFundValue, papoMandatory, loanDebt, papoTopUpDebt, papoInterestDebt, paidFines, unpaidFines,
+    shareOutFormula: group.shareOutFormula, sharesCount, sharesValue, socialFundValue, papoMandatory, loanDebt, papoTopUpDebt, papoInterestDebt, paidFines, unpaidFines,
     interestProfit, lateInterest, papoInterestPaid, personalClaims, totalDebt, netPersonalClaims: personalClaims - totalDebt,
     shares: records, fines, papoMandatoryBalance: papoMandatory, papoInterestTxs: ledger.filter(row => row.type === 'PAPO_INTEREST'),
     payments, interestDebts, loans: loans.map(row => {

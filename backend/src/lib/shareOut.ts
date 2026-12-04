@@ -1,10 +1,14 @@
 import { interestTiming } from './loanInterest';
 
+export const shareOutFormulas = ['KIKOBA_EQUAL_V1', 'KIKOBA_FULL_POOL_V1', 'VICOBA_SHARES_V1'] as const;
+export type ShareOutFormula = typeof shareOutFormulas[number];
+
 type MemberAmount = { userId: string; amount: number };
 type LoanInterest = MemberAmount & { createdAt: Date; interestDueAt: Date | null; notes?: string | null; meetingWeekday?: number };
 type Debt = { userId: string; status: string; amountPaid: number };
 type ShareOutInput = {
   meetingDayOfWeek?: number;
+  formula?: ShareOutFormula;
   members: { userId: string; fullName: string; isActive?: boolean }[];
   shares: { userId: string; sharesCount: number; amountPaid: number; socialFundPaid: number }[];
   papoAccounts: { userId: string; mandatoryBalance: number }[];
@@ -40,18 +44,36 @@ export function calculateShareOut(input: ShareOutInput) {
   for (const topUp of input.topUps) {
     add(papoByUser, topUp.userId, Math.min(topUp.amountPaid, topUp.totalPayable - topUp.principalAmount));
   }
+  const halfPapoRefund = (input.formula ?? 'KIKOBA_EQUAL_V1') === 'KIKOBA_EQUAL_V1';
   let papoPool = 0;
-  for (const amount of papoByUser.values()) papoPool += amount - Math.floor(amount / 2);
+  for (const amount of papoByUser.values()) papoPool += halfPapoRefund ? amount - Math.floor(amount / 2) : amount;
 
   const paidFines = money(input.paidFines);
   const expenses = money(input.expenses);
   const grossPool = papoPool + lateLoan + paidFines;
   const pool = Math.max(0, grossPool - expenses);
   const members = [...input.members].sort((left, right) => left.userId.localeCompare(right.userId));
-  const memberCount = members.filter(member => member.isActive !== false).length;
-  const baseDividend = memberCount ? Math.floor(pool / memberCount) : 0;
-  const extraCents = memberCount ? pool % memberCount : 0;
-  let dividendIndex = 0;
+  const eligible = members.filter(member => member.isActive !== false);
+  const memberCount = eligible.length;
+  const weights = eligible.map(member => ({
+    userId: member.userId,
+    weight: input.formula === 'VICOBA_SHARES_V1'
+      ? input.shares.filter(row => row.userId === member.userId).reduce((sum, row) => sum + Math.max(0, row.sharesCount), 0)
+      : 1,
+  }));
+  const totalWeight = weights.reduce((sum, row) => sum + row.weight, 0);
+  const dividends = new Map<string, number>();
+  if (totalWeight > 0) {
+    const divisor = BigInt(totalWeight);
+    const portions = weights.filter(row => row.weight > 0).map(row => {
+      const numerator = BigInt(pool) * BigInt(row.weight);
+      const cents = Number(numerator / divisor);
+      dividends.set(row.userId, cents);
+      return { userId: row.userId, cents, remainder: numerator % divisor };
+    }).sort((a, b) => a.remainder === b.remainder ? a.userId.localeCompare(b.userId) : a.remainder > b.remainder ? -1 : 1);
+    const remainder = pool - portions.reduce((sum, row) => sum + row.cents, 0);
+    for (const row of portions.slice(0, remainder)) dividends.set(row.userId, row.cents + 1);
+  }
   const membersPayout = members.map(member => {
     const myShares = input.shares.filter(row => row.userId === member.userId);
     const capital = sumMoney(myShares.map(row => row.amountPaid));
@@ -60,8 +82,8 @@ export function calculateShareOut(input: ShareOutInput) {
     const mandatoryDebt = money(account?.mandatoryBalance ?? (member.isActive === false ? 0 : input.mandatoryPapoAmount ?? 0));
     const timely = timelyByUser.get(member.userId) ?? 0;
     const papoPaid = papoByUser.get(member.userId) ?? 0;
-    const papoRefund = Math.floor(papoPaid / 2);
-    const dividend = member.isActive === false ? 0 : baseDividend + (dividendIndex++ < extraCents ? 1 : 0);
+    const papoRefund = halfPapoRefund ? Math.floor(papoPaid / 2) : 0;
+    const dividend = dividends.get(member.userId) ?? 0;
     const papoInterestDebt = sumMoney((input.unpaidPapoInterest ?? []).filter(row => row.userId === member.userId).map(row => row.amount));
     const loanDebt = sumMoney(input.loans.filter(row => row.userId === member.userId &&
       ['DISBURSED','OVERDUE','REPAYMENT_PENDING'].includes(row.status)).map(row => row.totalRepayable - row.amountPaid));
@@ -102,6 +124,7 @@ export function calculateShareOut(input: ShareOutInput) {
     totalExpenses: expenses / 100,
     groupPool: {
       memberCount,
+      unallocatedProfit: totalWeight > 0 ? 0 : pool / 100,
       papoInterestPool: papoPool / 100,
       lateLoanInterestPool: lateLoan / 100,
       unclassifiedLoanInterest: unknownLoan / 100,

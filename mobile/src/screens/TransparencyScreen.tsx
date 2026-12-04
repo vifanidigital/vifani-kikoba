@@ -1,3 +1,4 @@
+import { formulaOptions } from '../utils/shareOutFormulas';
 import CycleManagement from '../components/CycleManagement';
 import { FormTextInput, FormScrollView } from '../components/KeyboardForm';
 import { router } from 'expo-router';
@@ -29,6 +30,8 @@ export default function TransparencyScreen() {
   const { isDark } = useTheme();
   const isLeader = role === 'CHAIRPERSON' || role === 'SECRETARY' || role === 'TREASURER';
 
+  const [showFormulas, setShowFormulas] = useState(false);
+  const [savingFormula, setSavingFormula] = useState(false);
   const [activeTab, setActiveTab] = useState<'SHAREOUT' | 'EXPENSES' | 'KATIBA'>('SHAREOUT');
   const [expenseFilter, setExpenseFilter] = useState<'ALL' | 'SOCIAL_FUND' | 'OPERATIONS'>('ALL');
 
@@ -77,7 +80,25 @@ export default function TransparencyScreen() {
   };
   const myEst = shareOutData?.myEstimate;
   const pool = shareOutData?.groupPool;
-  const currentFormula = shareOutData?.calculation === 'KIKOBA_EQUAL_V1';
+  const formula = formulaOptions.find(option => option.id === shareOutData?.calculation);
+  const currentFormula = Boolean(formula);
+  const halfPapo = formula?.id === 'KIKOBA_EQUAL_V1';
+  const weighted = formula?.id === 'VICOBA_SHARES_V1';
+  const selectFormula = (option: typeof formulaOptions[number]) => {
+    Alert.alert('Badili mgawo wa mzunguko', option.name + ' utatumika kwa wanachama wote wa kikundi.', [
+      { text: 'Ghairi', style: 'cancel' },
+      { text: 'Hifadhi', onPress: async () => {
+        setSavingFormula(true);
+        try {
+          await apiClient.put('/transparency/share-out/formula', { formula: option.id });
+          setShowFormulas(false);
+          await shareOut.reload();
+        } catch {
+          Alert.alert('Hitilafu', 'Aina ya mgawo haikuhifadhiwa. Pakia taarifa upya kisha jaribu tena.');
+        } finally { setSavingFormula(false); }
+      } },
+    ]);
+  };
   const formatMoney = (value: number | undefined) => 'TZS ' + Number(value ?? 0).toLocaleString();
   const breakdown: [string, number][] = myEst ? [
     ['Hisa ulizochangia', myEst.myCapital],
@@ -85,8 +106,8 @@ export default function TransparencyScreen() {
     ['Papo ya lazima inayorudi kwako ukirejesha deni', myEst.myPapoMandatory],
     ['Deni la Papo ya lazima la kurejesha wakati wa kufunga', -(myEst.myPapoMandatoryDebt ?? 0)],
     ['Riba yako ya mkopo iliyolipwa kwa wakati', myEst.myOnTimeLoanInterest],
-    ['Nusu ya riba ya Papo uliyolipa', myEst.myPapoInterestRefund],
-    ['Sehemu yako sawa ya faida ya kikundi', myEst.estimatedProfitDividend],
+    ...(halfPapo ? [['Nusu ya riba ya Papo uliyolipa', myEst.myPapoInterestRefund] as [string, number]] : []),
+    ['Sehemu yako ya faida ya kikundi', myEst.estimatedProfitDividend],
     ['Deni la riba ya Papo', -(myEst.myPapoInterestDebt ?? 0)],
     ...(myEst.myLoanDebt === undefined
       ? [['Makato ya madeni mengine na faini', -((myEst.otherDeductions ?? myEst.totalDeductions) - (myEst.myPapoInterestDebt ?? 0))] as [string, number]]
@@ -102,6 +123,7 @@ export default function TransparencyScreen() {
     const lines = [
       'Makadirio ya mgawo wa ' + (group?.name || 'Vifani Jamii'),
       myEst.fullName || user?.fullName,
+      formula?.name ?? '',
       ...breakdown.map(([label, amount]) => label + ' — ' + formatMoney(amount)),
       'Jumla baada ya makato — ' + formatMoney(myEst.netPayout),
     ];
@@ -166,6 +188,26 @@ export default function TransparencyScreen() {
       >
         <View>
           <TabDataNotice loading={panel.loading} error={panel.error} hasData={panel.data != null} retry={panel.reload} />
+          {activeTab === 'SHAREOUT' && formula && (
+            <View className={'mb-4 rounded-2xl border p-4 ' + cardClass}>
+              <Text className={'text-xs ' + textSub}>Aina ya mgawo wa mzunguko</Text>
+              <Text className={'mt-1 font-bold ' + textMain}>{formula.name}</Text>
+              {role === 'CHAIRPERSON' && !shareOutData.cycleClosedAt && <>
+                <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: showFormulas }} disabled={savingFormula}
+                  onPress={() => setShowFormulas(value => !value)} className="mt-3 self-start rounded-lg bg-teal-700 px-3 py-2">
+                  <Text className="font-bold text-white">{showFormulas ? 'Funga chaguo' : 'Chagua aina ya mgawo'}</Text>
+                </TouchableOpacity>
+                {showFormulas && formulaOptions.map(option => (
+                  <TouchableOpacity key={option.id} accessibilityRole="button" accessibilityState={{ selected: option.id === formula.id }}
+                    disabled={savingFormula || option.id === formula.id} onPress={() => selectFormula(option)}
+                    className="mt-2 rounded-lg border border-slate-400/60 p-3">
+                    <Text className={'font-bold ' + textMain}>{option.name}{option.id === formula.id ? ' ✓' : ''}</Text>
+                    <Text className={'mt-1 text-xs ' + textSub}>{option.description}</Text>
+                  </TouchableOpacity>
+                ))}
+              </>}
+            </View>
+          )}
           {activeTab === 'SHAREOUT' && currentFormula && isLeader && (
             <CycleManagement key={scope} canClose={role === 'CHAIRPERSON'} closedAt={shareOutData?.cycleClosedAt}
               preview={shareOutData?.closePreview} reload={async () => { await Promise.all([shareOut.reload(), expenseData.reload()]); }} />
@@ -199,12 +241,12 @@ export default function TransparencyScreen() {
                     </TouchableOpacity>
                   </View>
                   <View className={'mb-4 rounded-2xl border p-4 ' + cardClass}>
-                    <Text className={'font-bold ' + textMain}>Faida inayogawanywa sawa</Text>
+                    <Text className={'font-bold ' + textMain}>{weighted ? 'Faida kwa uwiano wa hisa' : 'Faida inayogawanywa sawa'}</Text>
                     <Text className={'mb-3 mt-1 text-xs ' + textSub}>
-                      Hisa, Jamii na riba ya mkopo iliyolipwa kwa wakati hurudi kwa aliyechangia. Nusu ya riba ya Papo hurudi kwake. Nusu nyingine huingia kwenye mfuko wa kikundi.
+                      Hisa, Jamii, Papo ya lazima na riba ya mkopo iliyolipwa kwa wakati ni stahiki za mwanachama. {halfPapo ? 'Nusu ya riba ya Papo hurudi kwake, na nusu nyingine huingia kwenye faida ya kikundi.' : 'Riba zote za Papo huingia kwenye faida ya kikundi.'}
                     </Text>
                     {([
-                      ['Nusu ya riba za Papo za kikundi', pool.papoInterestPool],
+                      [halfPapo ? 'Nusu ya riba za Papo za kikundi' : 'Riba zote za Papo', pool.papoInterestPool],
                       ['Riba za mikopo zilizocheleweshwa', pool.lateLoanInterestPool],
                       ['Faini zilizolipwa', pool.finesPool],
                       ['Matumizi yaliyorekodiwa', -pool.expenses],
@@ -216,8 +258,11 @@ export default function TransparencyScreen() {
                       </View>
                     ))}
                     <Text className={'mt-2 text-xs ' + textSub}>
-                      Jumla inagawanywa sawa kwa wanachama hai {pool.memberCount}.
+                      {weighted ? 'Jumla inagawanywa kwa uwiano wa idadi ya hisa za wanachama hai.' : 'Jumla inagawanywa sawa kwa wanachama hai ' + pool.memberCount + '.'}
                     </Text>
+                    {pool.unallocatedProfit > 0 && <Text className="mt-2 text-xs text-amber-700">
+                      Faida ya {formatMoney(pool.unallocatedProfit)} bado haina wanachama wanaostahili kuipokea.
+                    </Text>}
                     {pool.unclassifiedLoanInterest > 0 && (
                       <Text className="mt-2 text-xs text-amber-700">
                         Riba ya zamani ya {formatMoney(pool.unclassifiedLoanInterest)} bado inasubiri uthibitisho wa muda wa malipo kabla ya kuhesabiwa kwenye mgawo.
