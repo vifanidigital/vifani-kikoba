@@ -1,3 +1,4 @@
+import { personalPapoRefundCents } from './shareOut';
 import type { Prisma } from '@prisma/client';
 import { localDate } from './meetingCalendar';
 import { interestTiming } from './loanInterest';
@@ -55,7 +56,7 @@ export async function loadMemberFinance(db: Prisma.TransactionClient, groupId: s
   const lateInterest = payments.filter(row => row.timing === 'LATE').reduce((sum, row) => sum + row.amount, 0);
   const papoInterestPaid = payments.filter(row => row.type === 'PAPO_INTEREST').reduce((sum, row) => sum + row.amount, 0) +
     topUps.filter(row => row.status !== 'PENDING').reduce((sum, row) => sum + Math.max(0, Math.min(row.amountPaid, row.totalPayable - row.principalAmount)), 0);
-  const personalClaims = sharesValue + socialFundValue + papoMandatory + interestProfit + (group.shareOutFormula === 'KIKOBA_EQUAL_V1' ? Math.floor(papoInterestPaid * 50) / 100 : 0);
+  const personalClaims = sharesValue + socialFundValue + papoMandatory + interestProfit + personalPapoRefundCents(Math.round(papoInterestPaid * 100), group.shareOutFormula) / 100;
   const totalDebt = loanDebt + papoTopUpDebt + papoInterestDebt + unpaidFines + papoMandatory;
   return {
     shareOutFormula: group.shareOutFormula, sharesCount, sharesValue, socialFundValue, papoMandatory, loanDebt, papoTopUpDebt, papoInterestDebt, paidFines, unpaidFines,

@@ -26,6 +26,11 @@ type ShareOutInput = {
 const money = (value: number) => Math.max(0, Math.round(value * 100));
 const sumMoney = (values: number[]) => values.reduce((sum, value) => sum + money(value), 0);
 
+export function personalPapoRefundCents(paidCents: number, formula: string = 'KIKOBA_EQUAL_V1') {
+  if (formula === 'KIKOBA_FULL_POOL_V1') return paidCents;
+  return formula === 'KIKOBA_EQUAL_V1' ? Math.floor(paidCents / 2) : 0;
+}
+
 export function calculateShareOut(input: ShareOutInput) {
   const timelyByUser = new Map<string, number>();
   const papoByUser = new Map<string, number>();
@@ -44,9 +49,8 @@ export function calculateShareOut(input: ShareOutInput) {
   for (const topUp of input.topUps) {
     add(papoByUser, topUp.userId, Math.min(topUp.amountPaid, topUp.totalPayable - topUp.principalAmount));
   }
-  const halfPapoRefund = (input.formula ?? 'KIKOBA_EQUAL_V1') === 'KIKOBA_EQUAL_V1';
   let papoPool = 0;
-  for (const amount of papoByUser.values()) papoPool += halfPapoRefund ? amount - Math.floor(amount / 2) : amount;
+  for (const amount of papoByUser.values()) papoPool += amount - personalPapoRefundCents(amount, input.formula);
 
   const paidFines = money(input.paidFines);
   const expenses = money(input.expenses);
@@ -82,7 +86,7 @@ export function calculateShareOut(input: ShareOutInput) {
     const mandatoryDebt = money(account?.mandatoryBalance ?? (member.isActive === false ? 0 : input.mandatoryPapoAmount ?? 0));
     const timely = timelyByUser.get(member.userId) ?? 0;
     const papoPaid = papoByUser.get(member.userId) ?? 0;
-    const papoRefund = halfPapoRefund ? Math.floor(papoPaid / 2) : 0;
+    const papoRefund = personalPapoRefundCents(papoPaid, input.formula);
     const dividend = dividends.get(member.userId) ?? 0;
     const papoInterestDebt = sumMoney((input.unpaidPapoInterest ?? []).filter(row => row.userId === member.userId).map(row => row.amount));
     const loanDebt = sumMoney(input.loans.filter(row => row.userId === member.userId &&

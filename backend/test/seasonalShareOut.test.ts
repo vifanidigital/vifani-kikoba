@@ -18,13 +18,24 @@ test('the seasonal formulas retain personal capital and allocate the correct Pap
   const equal = calculateShareOut({ ...input, formula: 'KIKOBA_FULL_POOL_V1' });
   const proportional = calculateShareOut({ ...input, formula: 'VICOBA_SHARES_V1' });
   assert.equal(legacy.membersPayout[0].myPapoInterestRefund, 500);
-  assert.equal(equal.membersPayout[0].myPapoInterestRefund, 0);
-  assert.deepEqual(equal.membersPayout.map(row => row.estimatedProfitDividend), [650, 650]);
+  assert.equal(equal.membersPayout[0].myPapoInterestRefund, 1000);
+  assert.equal(equal.membersPayout[1].myPapoInterestRefund, 0);
+  assert.equal(equal.groupPool.papoInterestPool, 0);
+  assert.deepEqual(equal.membersPayout.map(row => row.estimatedProfitDividend), [150, 150]);
   assert.deepEqual(proportional.membersPayout.map(row => row.estimatedProfitDividend), [325, 975]);
   assert.equal(proportional.membersPayout[0].myOnTimeLoanInterest, 500);
   assert.equal(proportional.membersPayout[1].myCapital, 15000);
   const rounding = calculateShareOut({ ...input, paidFines: 100.01, formula: 'VICOBA_SHARES_V1' });
   assert.deepEqual(rounding.membersPayout.map(row => row.estimatedProfitDividend), [325, 975.01]);
+});
+
+test('equal profit returns interest paid on voluntary Papo without refunding its principal as interest', () => {
+  const result = calculateShareOut({ ...input, formula: 'KIKOBA_FULL_POOL_V1',
+    topUps: [{ userId: 'b', status: 'PAID', principalAmount: 10000, totalPayable: 11000, amountPaid: 11000 }],
+  });
+  assert.equal(result.membersPayout[1].myPapoInterestRefund, 1000);
+  assert.equal(result.membersPayout[1].estimatedProfitDividend, 150);
+  assert.equal(result.groupPool.papoInterestPool, 0);
 });
 
 test('reminders use East African meeting days and a full calendar month for fines', () => {

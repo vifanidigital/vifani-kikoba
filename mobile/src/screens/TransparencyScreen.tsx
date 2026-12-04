@@ -83,6 +83,7 @@ export default function TransparencyScreen() {
   const formula = formulaOptions.find(option => option.id === shareOutData?.calculation);
   const currentFormula = Boolean(formula);
   const halfPapo = formula?.id === 'KIKOBA_EQUAL_V1';
+  const fullPapoRefund = formula?.id === 'KIKOBA_FULL_POOL_V1';
   const weighted = formula?.id === 'VICOBA_SHARES_V1';
   const selectFormula = (option: typeof formulaOptions[number]) => {
     Alert.alert('Badili mgawo wa mzunguko', option.name + ' utatumika kwa wanachama wote wa kikundi.', [
@@ -106,7 +107,7 @@ export default function TransparencyScreen() {
     ['Papo ya lazima inayorudi kwako ukirejesha deni', myEst.myPapoMandatory],
     ['Deni la Papo ya lazima la kurejesha wakati wa kufunga', -(myEst.myPapoMandatoryDebt ?? 0)],
     ['Riba yako ya mkopo iliyolipwa kwa wakati', myEst.myOnTimeLoanInterest],
-    ...(halfPapo ? [['Nusu ya riba ya Papo uliyolipa', myEst.myPapoInterestRefund] as [string, number]] : []),
+    ...(halfPapo || fullPapoRefund ? [[fullPapoRefund ? 'Riba yote ya Papo uliyolipa' : 'Nusu ya riba ya Papo uliyolipa', myEst.myPapoInterestRefund] as [string, number]] : []),
     ['Sehemu yako ya faida ya kikundi', myEst.estimatedProfitDividend],
     ['Deni la riba ya Papo', -(myEst.myPapoInterestDebt ?? 0)],
     ...(myEst.myLoanDebt === undefined
@@ -243,10 +244,10 @@ export default function TransparencyScreen() {
                   <View className={'mb-4 rounded-2xl border p-4 ' + cardClass}>
                     <Text className={'font-bold ' + textMain}>{weighted ? 'Faida kwa uwiano wa hisa' : 'Faida inayogawanywa sawa'}</Text>
                     <Text className={'mb-3 mt-1 text-xs ' + textSub}>
-                      Hisa, Jamii, Papo ya lazima na riba ya mkopo iliyolipwa kwa wakati ni stahiki za mwanachama. {halfPapo ? 'Nusu ya riba ya Papo hurudi kwake, na nusu nyingine huingia kwenye faida ya kikundi.' : 'Riba zote za Papo huingia kwenye faida ya kikundi.'}
+                      Hisa, Jamii, Papo ya lazima na riba ya mkopo iliyolipwa kwa wakati ni stahiki za mwanachama. {halfPapo ? 'Nusu ya riba ya Papo hurudi kwake, na nusu nyingine huingia kwenye faida ya kikundi.' : fullPapoRefund ? 'Kila mwanachama anarudishiwa riba yote ya Papo aliyolipa. Faini zilizolipwa na riba za mikopo mikubwa zilizochelewa hugawanywa sawa.' : 'Riba zote za Papo huingia kwenye faida ya kikundi.'}
                     </Text>
                     {([
-                      [halfPapo ? 'Nusu ya riba za Papo za kikundi' : 'Riba zote za Papo', pool.papoInterestPool],
+                      ...(!fullPapoRefund ? [[halfPapo ? 'Nusu ya riba za Papo za kikundi' : 'Riba zote za Papo', pool.papoInterestPool] as [string, number]] : []),
                       ['Riba za mikopo zilizocheleweshwa', pool.lateLoanInterestPool],
                       ['Faini zilizolipwa', pool.finesPool],
                       ['Matumizi yaliyorekodiwa', -pool.expenses],
