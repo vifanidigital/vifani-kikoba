@@ -1,7 +1,15 @@
-# Vikumbusho vya SMS
+# Vikumbusho vya SMS kupitia NextSMS
 
-Jenga backend, kisha ratibisha `npm run reminders:sms` nchini Tanzania saa 08:00 kila asubuhi. Ratiba ya UTC inayolingana ni `0 5 * * *`. Jaribu kwanza kwa `npm run reminders:sms -- --dry-run`. Jaribio huonyesha idadi ya vikumbusho, bila kutuma SMS au kuandika rekodi za utumaji.
+Kwenye mazingira ya backend, weka `NEXTSMS_API_TOKEN` (API token kutoka akaunti ya NextSMS) na `NEXTSMS_SENDER_ID` (Sender ID iliyoidhinishwa na NextSMS, kama ilivyoandikwa kwenye akaunti). Kazi ya utumaji pia inahitaji `DATABASE_URL` ya backend. Weka thamani hizi kwenye Environment ya Render.
 
-Weka `SMS_REMINDER_ENDPOINT` na `SMS_REMINDER_TOKEN` kwenye mazingira ya kazi iliyoratibiwa. Endpoint ya HTTPS ipokee POST yenye JSON `{ "to": "+255...", "message": "..." }`, kichwa cha `Authorization: Bearer …`, na `Idempotency-Key`. Kiunganishi cha mtoa SMS kitumie ufunguo huo kuzuia ujumbe kurudiwa hata ombi likirudiwa baada ya kukatika. Jibu la 2xx litatambuliwa kama kukubali kutuma ujumbe.
+Baada ya ku-compile backend, jaribu kwa mpangilio huu:
 
-Ratiba hutumia saa za Afrika Mashariki. Inatafuta michango siku tatu kabla ya kikao na asubuhi ya kikao, riba ya mkopo na ukomo wa marejesho siku zinazodaiwa, Papo ya hiari siku ya mwisho, na faini mara moja baada ya kukaa zaidi ya mwezi wa kalenda. Vikundi vilivyofunga mzunguko na wanachama wasio hai vinatengwa. Ujumbe unaelekeza mwanachama kwenye app kupata kiasi chake.
+1. Weka `NEXTSMS_TEST_PHONE` kuwa namba yako, kisha endesha `npm run reminders:sms -- --nextsms-test`. NextSMS huhakiki ombi bila kutuma SMS au kukata salio. Jaribio hili halitumii database.
+2. Endesha `npm run reminders:sms -- --dry-run` kuona idadi ya vikumbusho vinavyostahili leo. Hii haisiliani na NextSMS wala kuandika rekodi za utumaji.
+3. Ratibisha `npm run reminders:sms` kwenye Render kila siku saa 08:00 Afrika Mashariki kwa cron `0 5 * * *` (UTC).
+
+Vikumbusho vinahusu michango siku tatu kabla ya kikao na asubuhi ya kikao, riba na marejesho ya mkopo mkubwa, Papo ya hiari siku ya mwisho na faini ambayo imevuka mwezi wa kalenda. Mfumo unachagua wanachama walio hai kutoka vikundi vyenye mzunguko ulio wazi.
+
+NextSMS ikikubali ombi, mfumo huandika muda wa kukubaliwa. Hali ya kufika kwenye simu huonekana kwenye ripoti za NextSMS. Ombi lisilo na matokeo ya uhakika husimamishwa ili kuzuia kutuma mara mbili. Tumia reference iliyo kwenye logi kuangalia ripoti ya NextSMS kabla ya kufungua rekodi kwa jaribio jingine.
+
+[Nyaraka za NextSMS](https://nextsms.co.tz/api-docs)

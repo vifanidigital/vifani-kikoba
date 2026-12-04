@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { createHash } from 'node:crypto';
+import { submitNextSms, type NextSmsConfig } from '../lib/nextSms';
 import { prisma } from '../lib/prisma';
 import { calendarLoanDue, currentLoanQuote, type RepaymentPlan } from '../lib/loanRepayment';
 import { unpaidInterestInstallments } from '../lib/loanInterest';
@@ -70,41 +71,52 @@ async function* dueReminders(now: Date): AsyncGenerator<Reminder> {
   }
 }
 
-async function dispatch(reminder: Reminder, endpoint: URL, token: string) {
+async function dispatch(reminder: Reminder, config: NextSmsConfig) {
   const id = createHash('sha256').update(reminder.key).digest('hex');
   const now = new Date();
-  const leasedUntil = new Date(now.getTime() + 5 * 60 * 1000);
+  // NextSMS uses reference for reporting. Hold uncertain submissions for reconciliation.
+  const leasedUntil = new Date('9999-01-01T00:00:00Z');
   await prisma.smsReminder.createMany({ data: [{ id, leasedUntil: new Date(0) }], skipDuplicates: true });
   const claimed = await prisma.smsReminder.updateMany({
     where: { id, sentAt: null, leasedUntil: { lte: now } }, data: { leasedUntil },
   });
   if (!claimed.count) return false;
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': id },
-    body: JSON.stringify({ to: reminder.phone, message: reminder.message }),
-    signal: AbortSignal.timeout(10000), redirect: 'error',
-  });
-  if (!response.ok) throw Error('SMS gateway rejected request with status ' + response.status);
-  await prisma.smsReminder.update({ where: { id }, data: { sentAt: new Date() } });
-  return true;
+  const reference = id.slice(0, 50);
+  try {
+    const status = await submitNextSms(config, reminder.phone, reminder.message, reference);
+    if (status === 'accepted') {
+      await prisma.smsReminder.update({ where: { id }, data: { sentAt: new Date() } });
+      return true;
+    }
+    await prisma.smsReminder.update({ where: { id }, data: { leasedUntil: new Date(0) } });
+  } catch {
+    console.error('Check NextSMS reports before retrying. Reference:', reference);
+    throw Error('SMS submission requires reconciliation.');
+  }
+  throw Error('NextSMS rejected the SMS.');
 }
 
 async function main() {
   const dryRun = process.argv.includes('--dry-run');
-  const token = process.env.SMS_REMINDER_TOKEN?.trim();
-  const address = process.env.SMS_REMINDER_ENDPOINT?.trim();
-  if (!dryRun && (!address || !token)) {
-    console.log('SMS reminders disabled. Configure SMS_REMINDER_ENDPOINT and SMS_REMINDER_TOKEN.');
+  const test = process.argv.includes('--nextsms-test');
+  const token = process.env.NEXTSMS_API_TOKEN?.trim();
+  const sender = process.env.NEXTSMS_SENDER_ID?.trim();
+  const config = token && sender ? { token, sender } : null;
+  if (test) {
+    const phone = normalizePhone(process.env.NEXTSMS_TEST_PHONE ?? '');
+    if (!config || !phone) throw Error('Configure NextSMS and a test phone.');
+    const result = await submitNextSms(config, phone, 'Vifani Jamii: Jaribio la kumbusho la kikao.', 'vifani-test', true);
+    console.log(JSON.stringify({ test: true, result }));
+    if (result !== 'accepted') process.exitCode = 1;
     return;
   }
-  const endpoint = address && !dryRun ? new URL(address) : null;
-  if (endpoint && (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password)) throw Error('Use an HTTPS SMS endpoint without embedded credentials.');
+  if (!dryRun && !config) throw Error('Configure NEXTSMS_API_TOKEN and NEXTSMS_SENDER_ID.');
+
   let candidates = 0, sent = 0, failures = 0;
   for await (const reminder of dueReminders(new Date())) {
     candidates++;
-    if (endpoint && token) {
-      try { if (await dispatch(reminder, endpoint, token)) sent++; }
+    if (!dryRun && config) {
+      try { if (await dispatch(reminder, config)) sent++; }
       catch { failures++; }
     }
   }
@@ -112,5 +124,6 @@ async function main() {
   if (failures) process.exitCode = 1;
 }
 
-main().catch(() => { console.error('SMS reminder job failed.'); process.exitCode = 1; })
+main().catch((error: unknown) => {
+  console.error(error instanceof Error && error.message.startsWith('Configure ') ? error.message : 'SMS reminder job failed.'); process.exitCode = 1; })
   .finally(() => prisma.$disconnect());
