@@ -167,6 +167,24 @@ async function main() {
   if (failures) process.exitCode = 1;
 }
 
+const databaseHints: Record<string, string> = {
+  P1000: 'Database authentication failed. Check DATABASE_URL in the Cron Job.',
+  P1001: 'Database unreachable. Check DATABASE_URL and database access.',
+  P1012: 'Check that DATABASE_URL is set in the Cron Job.',
+  P1013: 'DATABASE_URL is invalid. Copy it from the backend Environment.',
+  P2021: 'Database table missing. Deploy the backend and verify the Cron Job uses the same database.',
+  P2022: 'Database column missing. Deploy the backend and verify the Cron Job uses the same database.',
+};
+
 main().catch((error: unknown) => {
-  console.error(error instanceof Error && error.message.startsWith('Configure ') ? error.message : 'SMS reminder job failed.'); process.exitCode = 1; })
-  .finally(() => prisma.$disconnect());
+  const details = error as { code?: unknown; errorCode?: unknown } | null;
+  const code = details?.code ?? details?.errorCode;
+  if (typeof code === 'string' && /^P[0-9]{4}$/.test(code)) {
+    console.error('SMS reminder job failed:', code, databaseHints[code] ?? 'Database operation failed.');
+  } else if (error instanceof Error && error.message.startsWith('Configure ')) {
+    console.error(error.message);
+  } else {
+    console.error('SMS reminder job failed. Check Cron Job configuration.');
+  }
+  process.exitCode = 1;
+}).finally(() => prisma.$disconnect());
