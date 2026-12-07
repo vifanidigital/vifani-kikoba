@@ -42,3 +42,44 @@ export function formatReminderSms(group: string, message: string, reason?: strin
   const label = reason && smsPlainText(reason);
   return (base + (label ? ' Sababu: ' + label : '')).slice(0, 160).trimEnd();
 }
+
+const fineLabels: Record<string, string> = {
+  NO_SHARE: 'Kutonunua hisa',
+  NO_SOCIAL: 'Jamii',
+  NO_PAPO_INT: 'Riba ya Papo',
+  ABSENT: 'Kutohudhuria',
+  LATE: 'Kuchelewa kikaoni',
+  LATE_TOPUP: 'Papo iliyochelewa',
+  LATE_LOAN_INT: 'Riba ya mkopo',
+  LATE_LOAN_INT_AUTO: 'Mkopo uliochelewa',
+  DISCIPLINE: 'Nidhamu',
+};
+
+export function formatFineSummary(
+  member: string, group: string, fines: { category: string; reason: string; amount: number }[], date?: string,
+) {
+  const name = smsPlainText(member).split(' ')[0].slice(0, 18) || 'mwanachama';
+  const groupName = smsPlainText(group).slice(0, 20).trim() || 'kikundi chako';
+  const money = (amount: number) => amount.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const total = fines.reduce((sum, fine) => sum + fine.amount, 0);
+  const heading = 'Habari ' + name + ' (' + groupName + '), ' +
+    (date ? 'jumla ya faini za ' + date : 'faini zaidi ya mwezi') + ' TZS ' + money(total) + '.';
+  const amounts = new Map<string, number>();
+  for (const fine of fines) {
+    const knownLabel = Object.hasOwn(fineLabels, fine.category) ? fineLabels[fine.category] : undefined;
+    const label = (knownLabel ?? (smsPlainText(fine.reason) || 'Nyingine')).slice(0, 24).trim();
+    amounts.set(label, (amounts.get(label) ?? 0) + fine.amount);
+  }
+  const entries = [...amounts].map(([label, amount]) => label + ' ' + money(amount));
+  const complete = heading + ' ' + entries.join(', ') + '.';
+  if (complete.length <= 160) return complete;
+
+  const suffix = ' Angalia Vifani Jamii.';
+  let summary = heading;
+  for (const entry of entries) {
+    const next = summary + (summary === heading ? ' ' : ', ') + entry;
+    if (next.length + 1 + suffix.length > 160) continue;
+    summary = next;
+  }
+  return summary + (summary === heading ? '' : '.') + suffix;
+}

@@ -1,13 +1,17 @@
 import 'dotenv/config';
 import { createHash } from 'node:crypto';
-import { formatReminderSms, submitNextSms, type NextSmsConfig } from '../lib/nextSms';
+import { formatFineSummary, formatReminderSms, submitNextSms, type NextSmsConfig } from '../lib/nextSms';
 import { prisma } from '../lib/prisma';
 import { calendarLoanDue, currentLoanQuote, type RepaymentPlan } from '../lib/loanRepayment';
 import { unpaidInterestInstallments } from '../lib/loanInterest';
 import { localDate } from '../lib/meetingCalendar';
 import { loanReminderDate, meetingReminder, pastFineMonth, reminderDay, repaymentReminder } from '../lib/smsReminderCalendar';
 
-type Reminder = { key: string; phone: string; message: string };
+type FineItem = { key: string; category: string; reason: string; amount: number };
+type FineReminder = { phone: string; member: string; group: string; date?: string; fines: FineItem[] };
+type Reminder = { key: string; phone: string; message: string } | FineReminder;
+
+const reminderId = (key: string) => createHash('sha256').update(key).digest('hex');
 
 function normalizePhone(value: string) {
   const clean = value.replace(/[^0-9+]/g, '').replace(/^\+/, '').replace(/^00/, '').replace(/^0/, '255');
@@ -22,21 +26,25 @@ function displayDate(date: string) {
 async function* newFineReminders(now: Date): AsyncGenerator<Reminder> {
   const fines = await prisma.fineRecord.findMany({
     where: { smsNoticeAt: { gt: new Date(now.getTime() - 86400000) }, amount: { gt: 0 }, group: { cycleClosedAt: null } },
-    select: { id: true, userId: true, amount: true, reason: true, createdAt: true, isPaid: true,
-      user: { select: { phone: true } },
+    orderBy: { id: 'asc' },
+    select: { id: true, groupId: true, userId: true, category: true, amount: true, reason: true, createdAt: true,
+      user: { select: { phone: true, fullName: true } },
       group: { select: { name: true, members: { where: { isActive: true, removedAt: null }, select: { userId: true } } } },
     },
   });
+  const batches = new Map<string, FineReminder>();
   for (const fine of fines) {
     const phone = normalizePhone(fine.user.phone);
     if (!phone || !fine.group.members.some(member => member.userId === fine.userId)) continue;
-    const status = fine.isPaid ? 'Imelipwa.' : 'Angalia Vifani Jamii.';
-    yield {
-      key: 'fine-new:' + fine.id, phone,
-      message: formatReminderSms(fine.group.name, 'Faini TZS ' + fine.amount + ' ya ' +
-        displayDate(localDate(fine.createdAt)) + '. ' + status, fine.reason),
+    const day = localDate(fine.createdAt);
+    const key = [fine.groupId, fine.userId, day].join(':');
+    const batch = batches.get(key) ?? {
+      phone, member: fine.user.fullName, group: fine.group.name, date: displayDate(day), fines: [],
     };
+    batch.fines.push({ key: 'fine-new:' + fine.id, category: fine.category, reason: fine.reason, amount: fine.amount });
+    batches.set(key, batch);
   }
+  yield* batches.values();
 }
 
 async function* dueReminders(now: Date): AsyncGenerator<Reminder> {
@@ -46,9 +54,10 @@ async function* dueReminders(now: Date): AsyncGenerator<Reminder> {
     const groupId = group.id;
     const message = (text: string) => formatReminderSms(group.name, text + ' Angalia Vifani Jamii.');
     const members = await prisma.groupMember.findMany({
-      where: { groupId, isActive: true, removedAt: null }, select: { userId: true, user: { select: { phone: true } } },
+      where: { groupId, isActive: true, removedAt: null }, select: { userId: true, user: { select: { phone: true, fullName: true } } },
     });
     const phones = new Map<string, string>();
+    const names = new Map(members.map(member => [member.userId, member.user.fullName]));
     for (const member of members) {
       const phone = normalizePhone(member.user.phone);
       if (phone) phones.set(member.userId, phone);
@@ -58,7 +67,7 @@ async function* dueReminders(now: Date): AsyncGenerator<Reminder> {
     const [loans, topUps, fines] = await Promise.all([
       prisma.loan.findMany({ where: { ...where, status: { in: ['DISBURSED', 'OVERDUE'] } } }),
       prisma.papoTopUp.findMany({ where: { ...where, status: { in: ['ACTIVE', 'OVERDUE'] } } }),
-      prisma.fineRecord.findMany({ where: { ...where, isPaid: false, amount: { gt: 0 } }, select: { id: true, userId: true, createdAt: true } }),
+      prisma.fineRecord.findMany({ where: { ...where, isPaid: false, amount: { gt: 0 } }, orderBy: { id: 'asc' }, select: { id: true, userId: true, createdAt: true, category: true, reason: true, amount: true } }),
     ]);
 
     const meeting = meetingReminder(today, group.meetingDayOfWeek);
@@ -99,33 +108,47 @@ async function* dueReminders(now: Date): AsyncGenerator<Reminder> {
         message: message('Tunakukumbusha kurejesha Papo ya hiari ifikapo ' + displayDate(due) + '.'),
       };
     }
+    const overdue = new Map<string, FineReminder>();
     for (const row of fines) {
-      if (pastFineMonth(row.createdAt, today)) yield {
-        key: ['fine-month', groupId, row.id].join(':'), phone: phones.get(row.userId)!,
-        message: message('Tunakukumbusha kulipa faini ambayo haijalipwa kwa mwezi mmoja.'),
+      if (!pastFineMonth(row.createdAt, today)) continue;
+      const batch = overdue.get(row.userId) ?? {
+        phone: phones.get(row.userId)!, member: names.get(row.userId) ?? '', group: group.name, fines: [],
       };
+      batch.fines.push({ key: ['fine-month', groupId, row.id].join(':'), category: row.category, reason: row.reason, amount: row.amount });
+      overdue.set(row.userId, batch);
     }
+    yield* overdue.values();
   }
 }
 
 async function dispatch(reminder: Reminder, config: NextSmsConfig) {
-  const id = createHash('sha256').update(reminder.key).digest('hex');
+  const finesById = 'fines' in reminder
+    ? new Map(reminder.fines.map(fine => [reminderId(fine.key), fine]))
+    : null;
+  const requestedIds = 'key' in reminder ? [reminderId(reminder.key)] : [...finesById!.keys()];
   const now = new Date();
-  // NextSMS uses reference for reporting. Hold uncertain submissions for reconciliation.
+  // Keep one ledger entry per fine, including entries sent by earlier versions.
   const leasedUntil = new Date('9999-01-01T00:00:00Z');
-  await prisma.smsReminder.createMany({ data: [{ id, leasedUntil: new Date(0) }], skipDuplicates: true });
-  const claimed = await prisma.smsReminder.updateMany({
-    where: { id, sentAt: null, leasedUntil: { lte: now } }, data: { leasedUntil },
+  await prisma.smsReminder.createMany({
+    data: requestedIds.map(id => ({ id, leasedUntil: new Date(0) })), skipDuplicates: true,
   });
-  if (!claimed.count) return false;
-  const reference = id.slice(0, 50);
+  const claimed = await prisma.smsReminder.updateManyAndReturn({
+    where: { id: { in: requestedIds }, sentAt: null, leasedUntil: { lte: now } },
+    data: { leasedUntil }, select: { id: true },
+  });
+  if (!claimed.length) return false;
+  const ids = claimed.map(row => row.id).sort();
+  const reference = (ids.length === 1 ? ids[0] : reminderId(ids.join(':'))).slice(0, 50);
+  const message = 'message' in reminder ? reminder.message : formatFineSummary(
+    reminder.member, reminder.group, ids.map(id => finesById!.get(id)!), reminder.date,
+  );
   try {
-    const status = await submitNextSms(config, reminder.phone, reminder.message, reference);
+    const status = await submitNextSms(config, reminder.phone, message, reference);
     if (status === 'accepted') {
-      await prisma.smsReminder.update({ where: { id }, data: { sentAt: new Date() } });
+      await prisma.smsReminder.updateMany({ where: { id: { in: ids } }, data: { sentAt: new Date() } });
       return true;
     }
-    await prisma.smsReminder.update({ where: { id }, data: { leasedUntil: new Date(0) } });
+    await prisma.smsReminder.updateMany({ where: { id: { in: ids } }, data: { leasedUntil: new Date(0) } });
   } catch {
     console.error('Check NextSMS reports before retrying. Reference:', reference);
     throw Error('SMS submission requires reconciliation.');
