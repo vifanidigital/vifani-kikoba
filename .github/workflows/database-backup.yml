@@ -2,21 +2,34 @@ name: Database backup
 on:
   schedule:
     - cron: '23 22 * * *'
+  push:
+    paths:
+      - '.github/workflows/database-backup.yml'
+      - 'backend/scripts/backup-postgres.sh'
   workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [test, backup]
+        default: test
 
-permissions: {}
+permissions:
+  contents: read
 concurrency:
   group: database-backup
   cancel-in-progress: false
 
 jobs:
   backup:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'schedule' || inputs.mode == 'backup')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
     steps:
+      - uses: actions/checkout@v4
       - name: Check configuration
         id: config
         env:
@@ -33,18 +46,11 @@ jobs:
       - name: Create and encrypt backup
         if: steps.config.outputs.ready == 'true'
         env:
-          PGDATABASE: ${{ secrets.BACKUP_DATABASE_URL }}
-          PGSSLMODE: require
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
         run: |
-          set -euo pipefail
-          umask 077
           sudo apt-get update -qq
           sudo apt-get install -y age
-          tmp=$(mktemp -d)
-          trap 'rm -f "$tmp/database.dump"; rmdir "$tmp"' EXIT
-          docker run --rm -e PGDATABASE -e PGSSLMODE postgres:18 pg_dump --format=custom > "$tmp/database.dump"
-          docker run --rm -i postgres:18 pg_restore --list < "$tmp/database.dump" > /dev/null
-          age --recipient "$BACKUP_AGE_RECIPIENT" --output "$RUNNER_TEMP/vifani-postgres.dump.age" "$tmp/database.dump"
+          bash backend/scripts/backup-postgres.sh "$RUNNER_TEMP/vifani-postgres.dump.age"
       - name: Store encrypted backup
         if: steps.config.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
@@ -54,3 +60,53 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+
+  restore-test:
+    if: github.event_name == 'push' || inputs.mode == 'test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: backup-test-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify encrypted backup and restore
+        env:
+          BACKUP_DATABASE_URL: postgresql://postgres:backup-test-only@127.0.0.1:5432/postgres
+          PGSSLMODE: disable
+        run: |
+          set -euo pipefail
+          umask 077
+          sudo apt-get update -qq
+          sudo apt-get install -y age
+          cd "$GITHUB_WORKSPACE"
+          psql_test() {
+            docker run --rm --network host -e BACKUP_DATABASE_URL -e PGSSLMODE postgres:18 \
+              sh -c 'exec psql -X -v ON_ERROR_STOP=1 --dbname="$BACKUP_DATABASE_URL" "$@"' sh "$@"
+          }
+          psql_test -c 'CREATE TABLE backup_probe (id integer PRIMARY KEY, label text NOT NULL)'
+          psql_test -c "INSERT INTO backup_probe VALUES (1, 'vifani')"
+          psql_test -c 'CREATE DATABASE restore_test'
+
+          key="$RUNNER_TEMP/backup-test.key"
+          encrypted="$RUNNER_TEMP/backup-test.dump.age"
+          age-keygen -o "$key"
+          export BACKUP_AGE_RECIPIENT=$(age-keygen -y "$key")
+          bash backend/scripts/backup-postgres.sh "$encrypted"
+
+          export BACKUP_DATABASE_URL="${BACKUP_DATABASE_URL%/*}/restore_test"
+          age --decrypt -i "$key" "$encrypted" | docker run --rm -i --network host \
+            -e BACKUP_DATABASE_URL -e PGSSLMODE postgres:18 sh -c \
+            'exec pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --dbname="$BACKUP_DATABASE_URL"'
+          test "$(psql_test -Atc 'SELECT label FROM backup_probe WHERE id = 1')" = vifani
+          echo 'Encrypted backup and restore passed.'

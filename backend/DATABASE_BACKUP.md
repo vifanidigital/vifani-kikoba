@@ -7,7 +7,8 @@ Workflow ya Database backup hutengeneza nakala ya PostgreSQL kila siku saa 01:23
 1. Tengeneza ufunguo wa age kwenye kompyuta salama kwa `age-keygen -o vifani-backup-key.txt`. Hifadhi faili la ufunguo binafsi kwenye hifadhi salama tofauti na GitHub.
 2. Kwenye Settings > Secrets and variables > Actions ya repo, ongeza secret ya `BACKUP_DATABASE_URL`. Tumia URL ya PostgreSQL inayofikika na runner, ikiwezekana direct connection ya akaunti yenye ruhusa za kusoma database nzima na TLS.
 3. Kwenye Variables, weka `BACKUP_AGE_RECIPIENT` kuwa ufunguo wa umma unaoanza na `age1`.
-4. Kwenye Actions > Database backup, chagua Run workflow kwenye branch kuu. Hakikisha hatua za kuunda, kukagua orodha ya archive, kusimba na kuhifadhi zimepita.
+4. Kwenye Actions > Database backup > Run workflow, chagua mode test kwanza. Hii hutumia PostgreSQL ya muda na kuthibitisha rekodi baada ya kusimba na kurejesha nakala.
+5. Baada ya test kupita, tumia Run workflow tena ukichagua mode backup. Hakikisha artifact ya .age imehifadhiwa.
 
 Repo inapokea nakala iliyosimbwa pekee. Nakala inajumuisha schema na data za database moja. Inatumia pg_dump 18, kwa hiyo toleo la seva lisizidi 18.
 
