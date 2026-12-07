@@ -28,7 +28,7 @@ import { useAuth } from '../context/AuthContext';
 
 export default function LoginScreen() {
   const insets = useSafeAreaInsets();
-  const { signIn } = useAuth();
+  const { signIn, unlockOffline } = useAuth();
 
   const [serverReady, setServerReady] = useState<'WARMING' | 'ONLINE' | 'OFFLINE'>('WARMING');
   const [phone, setPhone] = useState('');
@@ -92,6 +92,18 @@ export default function LoginScreen() {
       return Application.getAndroidId() || 'device-default-id';
     } catch {
       return 'device-default-id';
+    }
+  };
+
+  const handleOfflineUnlock = async () => {
+    setLoading(true);
+    try {
+      if (await unlockOffline()) return;
+      Alert.alert('Kuingia bila intaneti', 'Ingia kwa intaneti kwenye simu hii kwanza ili kufungua akaunti bila intaneti.');
+    } catch {
+      Alert.alert('Kuingia bila intaneti', 'Simu haikuweza kuthibitisha utambulisho wako.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -246,8 +258,12 @@ export default function LoginScreen() {
           <Text className="text-3xl font-extrabold text-white tracking-tight">
             Vifani Jamii
           </Text>
+          <View className="mb-2 flex-row items-center justify-center gap-2">
+            <Ionicons name="people-circle-outline" size={24} color="#5eead4" />
+            <Text className="font-bold text-teal-100">Mfuko wa Jamii</Text>
+          </View>
           <Text className="text-xs text-teal-200 mt-1.5 text-center font-medium px-4">
-            Jukwaa la Kisasa la Vikoba • Michezo • Akiba & Mifuko ya Jamii
+            Vikoba • Michezo • Akiba & Mifuko ya Jamii
           </Text>
 
           {/* Kiashiria cha Hali ya Mtandao */}
@@ -355,6 +371,11 @@ export default function LoginScreen() {
                   <Text className="text-teal-900 font-bold text-xs">Ingia kwa Alama ya Kidole / Uso</Text>
                 </TouchableOpacity>
               )}
+              <TouchableOpacity accessibilityRole="button" disabled={loading} onPress={handleOfflineUnlock}
+                className="mb-3 flex-row items-center justify-center gap-2 rounded-xl border border-teal-600/30 py-3">
+                <Ionicons name="cloud-offline-outline" size={18} color="#0f766e" />
+                <Text className="font-bold text-teal-700">Fungua bila intaneti</Text>
+              </TouchableOpacity>
 
               <TouchableOpacity onPress={() => switchMode('FORGOT')} disabled={loading} className="mt-4 items-center">
                 <Text className="font-bold text-teal-700">Nimesahau PIN</Text>

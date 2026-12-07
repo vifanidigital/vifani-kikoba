@@ -1,0 +1,56 @@
+name: Database backup
+on:
+  schedule:
+    - cron: '23 22 * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+    steps:
+      - name: Check configuration
+        id: config
+        env:
+          PGDATABASE: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: |
+          if [[ -n "$PGDATABASE" && -n "$BACKUP_AGE_RECIPIENT" ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo 'Set BACKUP_DATABASE_URL and BACKUP_AGE_RECIPIENT first.' >&2
+            exit 1
+          else
+            echo 'Database backup is awaiting configuration.'
+          fi
+      - name: Create and encrypt backup
+        if: steps.config.outputs.ready == 'true'
+        env:
+          PGDATABASE: ${{ secrets.BACKUP_DATABASE_URL }}
+          PGSSLMODE: require
+        run: |
+          set -euo pipefail
+          umask 077
+          sudo apt-get update -qq
+          sudo apt-get install -y age
+          tmp=$(mktemp -d)
+          trap 'rm -f "$tmp/database.dump"; rmdir "$tmp"' EXIT
+          docker run --rm -e PGDATABASE -e PGSSLMODE postgres:18 pg_dump --format=custom > "$tmp/database.dump"
+          docker run --rm -i postgres:18 pg_restore --list < "$tmp/database.dump" > /dev/null
+          age --recipient "$BACKUP_AGE_RECIPIENT" --output "$RUNNER_TEMP/vifani-postgres.dump.age" "$tmp/database.dump"
+      - name: Store encrypted backup
+        if: steps.config.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vifani-db-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/vifani-postgres.dump.age
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

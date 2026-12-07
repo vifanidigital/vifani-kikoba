@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
+  AppState,
   Alert,
   Animated,
   LayoutAnimation,
@@ -20,6 +21,7 @@ import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { getCachedData, setCachedData } from '../utils/cache';
+import { loadMeetingSnapshot, saveMeetingSnapshot, subscribeMeetings } from '../utils/offlineMeetings';
 
 export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
@@ -90,7 +92,7 @@ export default function DashboardScreen() {
     const gId = groupId || 'default';
     const cacheKey = `dashboard_${gId}_${userId || 'u'}`;
 
-    const cached = await getCachedData<any>(cacheKey);
+    const cached = await getCachedData<any>(cacheKey) ?? await loadMeetingSnapshot<any>(cacheKey);
     if (version !== requestVersion.current) return;
     if (cached) {
       if (cached.summary) setSummary(cached.summary);
@@ -123,11 +125,9 @@ export default function DashboardScreen() {
         setAnnouncementDismissed(true);
       }
 
-      await setCachedData(cacheKey, {
-        summary: freshSummary,
-        groupSettings: freshGroup,
-        announcement: latestAnn,
-      });
+      const snapshot = { summary: freshSummary, groupSettings: freshGroup, announcement: latestAnn };
+      await setCachedData(cacheKey, snapshot);
+      void saveMeetingSnapshot(cacheKey, snapshot).catch(() => {});
     } catch {
       if (version === requestVersion.current) setSyncError(true);
     } finally {
@@ -140,7 +140,19 @@ export default function DashboardScreen() {
 
   useFocusEffect(useCallback(() => {
     void loadDashboard();
-  }, [loadDashboard]));
+    const scope = groupId && userId && activeRole ? groupId + '_' + userId + '_' + activeRole : '';
+    const unsubscribe = subscribeMeetings((changed, synced) => {
+      if (synced && changed === scope) void loadDashboard();
+    });
+    const appState = AppState.addEventListener('change', state => {
+      if (state === 'active') void loadDashboard();
+    });
+    return () => {
+      requestVersion.current++;
+      unsubscribe();
+      appState.remove();
+    };
+  }, [activeRole, groupId, loadDashboard, userId]));
 
   const toggleBreakdown = () => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -370,7 +382,7 @@ export default function DashboardScreen() {
           </View>
           {/* KADI YA HISA ZANGU NA MADENI YANGU */}
           <View className="flex-row gap-3 mb-4">
-            <View className={`flex-1 p-4 rounded-2xl border ${cardClass}`}>
+            <View className={`flex-1 p-4 rounded-3xl border ${cardClass}`}>
               <View className="bg-teal-500/15 self-start p-2 rounded-xl mb-2">
                 <Ionicons name="layers" size={20} color="#0f766e" />
               </View>
@@ -380,7 +392,7 @@ export default function DashboardScreen() {
               </Text>
               <View className="mt-2 pt-2 border-t border-slate-200/20 space-y-1">
                 <View>
-                  <Text className={`text-[10px] ${textSub}`}>Mfuko wa Jamii Wako:</Text>
+                  <View className="flex-row items-center gap-1.5"><Ionicons name="people-circle-outline" size={17} color="#0d9488" /><Text className={`flex-1 text-xs font-semibold ${textSub}`}>Mfuko wa Jamii</Text></View>
                   <Text className="text-xs font-bold text-teal-600">
                     {formatMoney(summary?.mySocialFundValue)}
                   </Text>
@@ -394,7 +406,7 @@ export default function DashboardScreen() {
               </View>
             </View>
 
-            <View className={`flex-1 p-4 rounded-2xl border ${cardClass}`}>
+            <View className={`flex-1 p-4 rounded-3xl border ${cardClass}`}>
               <View className="bg-amber-500/15 self-start p-2 rounded-xl mb-2">
                 <Ionicons name="wallet" size={20} color="#d97706" />
               </View>

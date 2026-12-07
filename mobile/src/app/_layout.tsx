@@ -32,7 +32,7 @@ function LaunchScreen() {
 }
 
 function Routes() {
-  const { token, group, user, role, loading, needsGroupSelection } = useAuth();
+  const { token, group, user, role, loading, needsGroupSelection, awaitingServerVerification } = useAuth();
   const [opening, setOpening] = useState(true);
   const scope = group?.id && user?.id && role ? group.id + '_' + user.id + '_' + role : '';
   useEffect(() => {
@@ -40,7 +40,7 @@ function Routes() {
     return () => clearTimeout(timer);
   }, []);
   useEffect(() => {
-    if (!scope || !token) return;
+    if (!scope || !token || awaitingServerVerification) return;
     const controller = new AbortController();
     const run = () => {
       if (AppState.currentState === 'active' && !sessionExpired()) void syncMeetings(scope, token, controller.signal).catch(() => {});
@@ -50,7 +50,7 @@ function Routes() {
     const timer = setInterval(run, 20000);
     run();
     return () => { controller.abort(); unsubscribe(); subscription.remove(); clearInterval(timer); };
-  }, [scope, token]);
+  }, [awaitingServerVerification, scope, token]);
 
   if (loading || opening) return <LaunchScreen />;
 
