@@ -213,7 +213,7 @@ router.post('/:date', async (req: AuthRequest, res) => {
       });
       for (const [amount, paid] of [[paidFine, true], [unpaidFine, false]] as const) {
         if (amount > 0) await tx.fineRecord.create({
-          data: { groupId, userId, amount, reason: 'Faini ya kikao cha nyuma', isPaid: paid, paidAt: paid ? date : null, createdAt: date },
+          data: { groupId, userId, amount, reason: 'Faini ya kikao cha nyuma', isPaid: paid, paidAt: paid ? date : null, createdAt: date, smsNoticeAt: new Date() },
         });
       }
       return 'SAVED';
@@ -284,7 +284,7 @@ router.post('/:date/fines', async (req: AuthRequest, res) => {
     if (!group || group.cycleClosedAt || !isScheduled(date, group)) throw new HistoricalConflict('Kikao hakipo wazi kwa marekebisho.');
     const member = await tx.groupMember.findFirst({ where: { groupId, userId: input.data.userId, removedAt: null }, select: { id: true } });
     if (!member) throw new HistoricalConflict('Mwanachama hayupo kwenye orodha ya kuhariri.');
-    await tx.fineRecord.create({ data: { ...input.data, groupId, createdAt: date, paidAt: input.data.isPaid ? date : null } });
+    await tx.fineRecord.create({ data: { ...input.data, groupId, createdAt: date, paidAt: input.data.isPaid ? date : null, smsNoticeAt: new Date() } });
   });
   res.status(201).json({ message: 'Faini imeongezwa.' });
 });

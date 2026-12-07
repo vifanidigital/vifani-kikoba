@@ -29,3 +29,16 @@ export async function submitNextSms(
   if (result?.messageId && (group === 'PENDING' || group === 'DELIVERED')) return 'accepted';
   throw Error('NextSMS did not confirm acceptance.');
 }
+
+function smsPlainText(value: string) {
+  // This subset of GSM-7 uses one septet per character.
+  return value.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^A-Za-z0-9 .,!?;:'"()@%/+-]/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+
+export function formatReminderSms(group: string, message: string, reason?: string) {
+  const name = smsPlainText(group).slice(0, 32).trim() || 'kikundi chako';
+  const base = 'Habari, salamu kutoka ' + name + '. ' + smsPlainText(message);
+  const label = reason && smsPlainText(reason);
+  return (base + (label ? ' Sababu: ' + label : '')).slice(0, 160).trimEnd();
+}

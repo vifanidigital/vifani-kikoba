@@ -513,6 +513,7 @@ router.post('/record-meeting', authenticateToken, async (req: AuthRequest, res: 
               reason: fineInfo.label,
               amount: fineInfo.amount,
               isPaid: markFinesPaid,
+              smsNoticeAt: new Date(),
               createdAt: meetingDate,
               paidAt: markFinesPaid ? meetingDate : null,
             },

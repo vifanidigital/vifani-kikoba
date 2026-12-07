@@ -14,9 +14,15 @@ export function meetingReminder(day: Date, weekday: number) {
 }
 
 export function pastFineMonth(createdAt: Date, today: Date) {
-  return localDate(today) > localDate(addMonths(new Date(localDate(createdAt) + 'T00:00:00Z'), 1));
+  return localDate(today) >= localDate(addMonths(new Date(localDate(createdAt) + 'T00:00:00Z'), 1));
 }
 
 export function loanReminderDate(dueDate: Date | null, weekday: number) {
   return dueDate ? localDate(followingMeetingDay(dueDate, weekday)) : null;
+}
+
+export function repaymentReminder(today: Date, due: string | null) {
+  if (!due) return null;
+  if (localDate(today) === due) return 'D0';
+  return localDate(new Date(today.getTime() + 5 * DAY)) === due ? 'D5' : null;
 }

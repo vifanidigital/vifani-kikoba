@@ -17,7 +17,7 @@ export async function ensureLateLoanFine(
   const data = {
     id, groupId: loan.groupId, userId: loan.userId, category: automaticLoanFine,
     reason: 'Kuchelewesha marejesho ya mkopo wa tarehe ' + localDate(due),
-    amount, createdAt: recordedAt,
+    amount, createdAt: recordedAt, smsNoticeAt: new Date(),
   };
   await tx.fineRecord.upsert({ where: { id }, create: data, update: {} });
   return true;

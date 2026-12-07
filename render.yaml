@@ -1,0 +1,15 @@
+services:
+  - type: cron
+    name: vifani-sms-reminders
+    runtime: node
+    rootDir: backend
+    schedule: "*/5 * * * *"
+    buildCommand: npm ci && npx prisma generate && npx tsc
+    startCommand: npm run reminders:sms
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: NEXTSMS_API_TOKEN
+        sync: false
+      - key: NEXTSMS_SENDER_ID
+        value: KIKAO
