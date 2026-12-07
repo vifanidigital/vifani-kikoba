@@ -64,19 +64,8 @@ async function* dueReminders(now: Date): AsyncGenerator<Reminder> {
     const meeting = meetingReminder(today, group.meetingDayOfWeek);
     if (meeting) for (const [userId, phone] of phones) yield {
       key: ['meeting', groupId, userId, meeting.meeting, meeting.advance ? 'D3' : 'D0'].join(':'),
-      phone, message: 'Vifani Jamii: Kumbusho la michango ya ' + label + ' kwa kikao cha ' + meeting.meeting + '. Angalia app kwa taarifa.',
-    };
-    for (const loan of loans) {
-      const weekday = (loan.repaymentPlan as RepaymentPlan | null)?.meetingWeekday ?? group.meetingDayOfWeek;
-      const quote = currentLoanQuote(loan, now, weekday);
-      const interestDue = quote ? (quote.firstInterest > 0 && localDate(quote.firstDue) === date) ||
-        (quote.secondInterest > 0 && localDate(quote.secondDue) === date) :
-        unpaidInterestInstallments(loan).some(row => loanReminderDate(row.dueAt, weekday) === date);
-      const maturity = loan.dueDate ?? (loan.disbursedAt && calendarLoanDue(loan.disbursedAt, loan.repaymentMonths, weekday));
-      const last = (quote?.dueBalance ?? loan.totalRepayable - loan.amountPaid) > 0 && loanReminderDate(maturity, weekday) === date;
-      if (interestDue || last) yield {
-        key: ['loan', groupId, loan.id, date].join(':'), phone: phones.get(loan.userId)!,
-        message: message('Tunakukumbusha michango ya kikao cha ' + displayDate(meeting.meeting) + '.'),
+      phone,
+      message: message('Tunakukumbusha michango ya kikao cha ' + displayDate(meeting.meeting) + '.'),
     };
     for (const loan of loans) {
       const weekday = (loan.repaymentPlan as RepaymentPlan | null)?.meetingWeekday ?? group.meetingDayOfWeek;
@@ -115,7 +104,6 @@ async function* dueReminders(now: Date): AsyncGenerator<Reminder> {
         key: ['fine-month', groupId, row.id].join(':'), phone: phones.get(row.userId)!,
         message: message('Tunakukumbusha kulipa faini ambayo haijalipwa kwa mwezi mmoja.'),
       };
-    }
     }
   }
 }

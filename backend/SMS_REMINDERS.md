@@ -4,7 +4,7 @@ Kwenye Render, tumia New > Blueprint na uchague repo hii na branch main. Bluepri
 
 Kwenye mazingira ya Cron Job, weka `NEXTSMS_API_TOKEN` (API token kutoka akaunti ya NextSMS) na `NEXTSMS_SENDER_ID` (Sender ID iliyoidhinishwa na NextSMS, kama ilivyoandikwa kwenye akaunti). Kazi ya utumaji pia inahitaji `DATABASE_URL` ya backend. Weka thamani hizi kwenye Environment ya Render.
 
-Baada ya ku-compile backend, jaribu kwa mpangilio huu:
+Kwanza hakikisha deploy ya web service ya backend imekamilika ili schema ya database iwe na smsNoticeAt. Baada ya ku-compile backend, jaribu kwa mpangilio huu:
 
 1. Weka `NEXTSMS_TEST_PHONE` kuwa namba yako, kisha endesha `npm run reminders:sms -- --nextsms-test`. NextSMS huhakiki ombi bila kutuma SMS au kukata salio. Jaribio hili halitumii database.
 2. Endesha `npm run reminders:sms -- --dry-run` kuona idadi ya vikumbusho vinavyostahili leo. Hii haisiliani na NextSMS wala kuandika rekodi za utumaji.
