@@ -272,7 +272,7 @@ export default function DashboardScreen() {
       </View>
 
       {syncError && (
-        <TouchableOpacity onPress={loadDashboard} className="bg-amber-100 px-4 py-2">
+        <TouchableOpacity onPress={() => void loadDashboard()} className="bg-amber-100 px-4 py-2">
           <Text className="text-sm text-amber-900">Imeshindikana kusasisha taarifa za dashibodi. Bonyeza kujaribu tena.</Text>
         </TouchableOpacity>
       )}
