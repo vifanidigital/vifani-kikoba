@@ -68,7 +68,7 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
       myPapoInterestDebt,
       myPapoAccount,
     ] = await prisma.$transaction([
-      prisma.group.findUniqueOrThrow({ where: { id: groupId }, select: { meetingDayOfWeek: true, hasPapo: true, mandatoryPapoAmount: true } }),
+      prisma.group.findUniqueOrThrow({ where: { id: groupId }, select: { meetingDayOfWeek: true, hasPapo: true, mandatoryPapoAmount: true, showMandatoryPapoInBalance: true } }),
       prisma.shareRecord.findMany({ where: { groupId } }),
       prisma.papoAccount.aggregate({ where: { groupId }, _sum: { mandatoryBalance: true } }),
       prisma.fineRecord.aggregate({ where: { groupId, isPaid: true }, _sum: { amount: true } }),
@@ -97,7 +97,7 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
       rows.reduce((sum, row) => sum + row[key], 0);
     const totalSharesValue = sumShares(groupShares, 'amountPaid');
     const totalSocialFund = sumShares(groupShares, 'socialFundPaid');
-    const totalPapoMandatory = papoAccounts._sum.mandatoryBalance || 0;
+    const totalPapoMandatory = group.showMandatoryPapoInBalance ? papoAccounts._sum.mandatoryBalance ?? 0 : 0;
     const totalPaidFines = paidFines._sum.amount || 0;
     const totalUnpaidFines = unpaidFines._sum.amount || 0;
     const totalGroupExpenses = allExpenses._sum.amount || 0;
@@ -165,7 +165,8 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
         papoInterestCollected -
         totalGroupExpenses
     );
-    const myMandatoryPapoDebt = myPapoAccount?.mandatoryBalance ?? (group.hasPapo ? group.mandatoryPapoAmount : 0);
+    const myMandatoryPapoDebt = group.showMandatoryPapoInBalance
+      ? myPapoAccount?.mandatoryBalance ?? (group.hasPapo ? group.mandatoryPapoAmount : 0) : 0;
     const totalLoansOut = loansPrincipalOut + papoTopUpOut;
     const mandatoryPapo = mandatoryPapoBalance(totalGroupBalance, loansPrincipalOut, papoTopUpOut, totalPapoMandatory);
 
@@ -175,6 +176,7 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
       loansPrincipalOut,
       moneyOutside: totalLoansOut + totalPapoMandatory,
       mandatoryPapo,
+      showMandatoryPapo: group.showMandatoryPapoInBalance,
       totalLoansOut,
       mySharesValue: sumShares(myShares, 'amountPaid'),
       mySharesCount: sumShares(myShares, 'sharesCount'),

@@ -57,9 +57,38 @@ function groupFilters(now: Date) {
   } satisfies Record<string, Prisma.GroupWhereInput>;
 }
 
+function audit(tx: Prisma.TransactionClient, groupId: string, action: string, details: Prisma.InputJsonObject) {
+  return tx.adminAudit.create({ data: { groupId, action, actor: process.env.SAAS_ADMIN_USERNAME ?? 'admin', details } });
+}
+
+router.get('/groups/:id/audit', async (req, res) => {
+  const events = await prisma.adminAudit.findMany({
+    where: { groupId: String(req.params.id) }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50,
+    select: { id: true, action: true, details: true, createdAt: true },
+  });
+  res.json({ events });
+});
+
+router.patch('/groups/:id/sms', async (req, res) => {
+  const input = z.object({ enabled: z.boolean() }).strict().safeParse(req.body);
+  if (!input.success) return res.status(400).json({ error: 'Chagua kuwasha au kuzima SMS.' });
+  const groupId = String(req.params.id);
+  const { enabled } = input.data;
+  const found = await prisma.$transaction(async tx => {
+    const updated = await tx.group.updateMany({ where: { id: groupId }, data: { smsRemindersEnabled: enabled } });
+    if (!updated.count) return false;
+    await audit(tx, groupId, 'SMS', { enabled });
+    return true;
+  });
+  if (!found) return res.status(404).json({ error: 'Kikundi hakipo.' });
+  res.json({ enabled });
+});
+
 router.get('/overview', async (_req, res) => {
-  const filters = groupFilters(new Date());
-  const [total, active, trial, expiring, expired, suspended, payments] = await prisma.$transaction([
+  const now = new Date();
+  const filters = groupFilters(now);
+  const monthStart = parseMeetingDate(localDate(now).slice(0, 7) + '-01')!;
+  const [total, active, trial, expiring, expired, suspended, payments, monthPayments, activeMembers] = await prisma.$transaction([
     prisma.group.count(),
     prisma.group.count({ where: filters.ACTIVE }),
     prisma.group.count({ where: filters.TRIAL }),
@@ -67,8 +96,10 @@ router.get('/overview', async (_req, res) => {
     prisma.group.count({ where: filters.EXPIRED }),
     prisma.group.count({ where: filters.SUSPENDED }),
     prisma.subscriptionPayment.aggregate({ _sum: { amount: true }, _count: true }),
+    prisma.subscriptionPayment.aggregate({ where: { recordedAt: { gte: monthStart, lte: now } }, _sum: { amount: true } }),
+    prisma.groupMember.count({ where: { isActive: true, removedAt: null } }),
   ]);
-  res.json({ total, active, trial, expiring, expired, suspended, amount: payments._sum.amount ?? 0, paymentCount: payments._count, monthlyPrice: MONTHLY_PRICE });
+  res.json({ total, active, trial, expiring, expired, suspended, amount: payments._sum.amount ?? 0, paymentCount: payments._count, monthAmount: monthPayments._sum.amount ?? 0, activeMembers, monthlyPrice: MONTHLY_PRICE });
 });
 
 router.get('/groups', async (req, res) => {
@@ -86,7 +117,7 @@ router.get('/groups', async (req, res) => {
   const [groups, total] = await prisma.$transaction([
     prisma.group.findMany({
       where, skip: (page - 1) * 30, take: 30, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, name: true, createdAt: true, subscriptionStatus: true, trialEndsAt: true, paidUntil: true, _count: { select: { members: { where: { isActive: true } } } } },
+      select: { id: true, name: true, createdAt: true, subscriptionStatus: true, trialEndsAt: true, paidUntil: true, smsRemindersEnabled: true, _count: { select: { members: { where: { isActive: true, removedAt: null } } } } },
     }),
     prisma.group.count({ where }),
   ]);
@@ -116,6 +147,7 @@ router.post('/groups/:id/payments', async (req, res) => {
         where: { id: groupId },
         data: { paidUntil, subscriptionStatus: group.subscriptionStatus === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE' },
       });
+      await audit(tx, groupId, 'PAYMENT', { months, reference, amount: entry.amount, paidUntil: paidUntil.toISOString() });
       return entry;
     }, { isolationLevel: 'Serializable' });
     if (!payment) return res.status(404).json({ error: 'Kikundi hakipo.' });
@@ -148,9 +180,13 @@ router.put('/groups/:id/service-period', async (req, res) => {
   }
 
   const id = String(req.params.id);
-  const updated = await prisma.group.updateMany({
-    where: { id, trialEndsAt: { lte: expiresAt }, OR: [{ paidUntil: null }, { paidUntil: { lte: expiresAt } }] },
-    data: { paidUntil: expiresAt, subscriptionStatus: 'ACTIVE' },
+  const updated = await prisma.$transaction(async tx => {
+    const result = await tx.group.updateMany({
+      where: { id, trialEndsAt: { lte: expiresAt }, OR: [{ paidUntil: null }, { paidUntil: { lte: expiresAt } }] },
+      data: { paidUntil: expiresAt, subscriptionStatus: 'ACTIVE' },
+    });
+    if (result.count) await audit(tx, id, 'SERVICE_PERIOD', { expiresAt: expiresAt.toISOString() });
+    return result;
   });
   if (!updated.count) {
     const group = await prisma.group.findUnique({ where: { id }, select: { id: true } });
@@ -163,8 +199,12 @@ router.put('/groups/:id/service-period', async (req, res) => {
 router.patch('/groups/:id/status', async (req, res) => {
   const input = z.object({ suspended: z.boolean() }).safeParse(req.body);
   if (!input.success) return res.status(400).json({ error: 'Chagua hali halali.' });
-  const updated = await prisma.group.updateMany({
-    where: { id: String(req.params.id) }, data: { subscriptionStatus: input.data.suspended ? 'SUSPENDED' : 'ACTIVE' },
+  const id = String(req.params.id);
+  const suspended = input.data.suspended;
+  const updated = await prisma.$transaction(async tx => {
+    const result = await tx.group.updateMany({ where: { id }, data: { subscriptionStatus: suspended ? 'SUSPENDED' : 'ACTIVE' } });
+    if (result.count) await audit(tx, id, suspended ? 'SUSPEND' : 'RESUME', {});
+    return result;
   });
   if (!updated.count) return res.status(404).json({ error: 'Kikundi hakipo.' });
   res.json({ message: 'Hali ya kikundi imesasishwa.' });

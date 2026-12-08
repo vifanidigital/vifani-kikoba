@@ -66,6 +66,7 @@ model Group {
 
   showOptionalPapoInBalance Boolean @default(false)
   showMandatoryPapoInBalance Boolean @default(false)
+  smsRemindersEnabled Boolean @default(true)
   hasPapo             Boolean  @default(false)
   mandatoryPapoAmount Float    @default(0)
   papoMeetingInterest Float    @default(10)
@@ -352,5 +353,17 @@ model SmsReminder {
   leasedUntil DateTime
   createdAt   DateTime @default(now())
 
+  @@index([createdAt])
+}
+
+model AdminAudit {
+  id        String   @id @default(uuid())
+  groupId   String
+  action    String
+  actor     String
+  details   Json
+  createdAt DateTime @default(now())
+
+  @@index([groupId, createdAt])
   @@index([createdAt])
 }

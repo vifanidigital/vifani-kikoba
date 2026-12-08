@@ -145,6 +145,7 @@ router.post('/register-group', async (req: Request, res: Response) => {
             maxRepaymentMonths: data.maxRepaymentMonths,
             hasPapo: data.hasPapo,
             mandatoryPapoAmount: data.hasPapo ? data.mandatoryPapoAmount : 0,
+            showMandatoryPapoInBalance: data.hasPapo,
             papoMeetingInterest: data.hasPapo ? data.papoMeetingInterest : 0,
             allowTopUpPapo: data.hasPapo ? data.allowTopUpPapo : false,
             topUpPapoInterest: data.hasPapo && data.allowTopUpPapo ? data.topUpPapoInterest : 0,
@@ -240,7 +241,7 @@ router.post('/register-group', async (req: Request, res: Response) => {
 const sessionGroupFields = {
   id: true, name: true, shareValue: true, interestRate: true,
   subscriptionStatus: true, trialEndsAt: true, contributionFreq: true,
-  socialFundAmount: true, latePenalty: true, hasPapo: true, mandatoryPapoAmount: true,
+  socialFundAmount: true, latePenalty: true, hasPapo: true,
 } as const;
 
 router.post('/login', async (req: Request, res: Response) => {

@@ -12,6 +12,7 @@ export type CycleReport = {
   startedAt: string;
   closedAt: string;
   groupName: string;
+  showMandatoryPapo?: boolean;
   result: {
     membersPayout: ArchivedMember[];
     distributableProfitPool?: number;
@@ -27,9 +28,11 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char =>
 
 export function cycleReportHtml(report: CycleReport) {
   if (!report?.result || !Array.isArray(report.result.membersPayout)) throw new Error('Ripoti haina orodha iliyohifadhiwa ya mgao.');
+  const showPapo = report.showMandatoryPapo === true;
   const rows = byMemberName(report.result.membersPayout, member => member.fullName).map(member =>
-    '<tr><td>' + escapeHtml(member.fullName || 'Mwanachama') + '</td><td>' + money(member.myPapoMandatoryDebt) +
-    '</td><td>' + money(member.payoutAfterPapoRepayment) + '</td><td>' + money(member.otherDeductions) +
+    '<tr><td>' + escapeHtml(member.fullName || 'Mwanachama') + '</td>' +
+    (showPapo ? '<td>' + money(member.myPapoMandatoryDebt) + '</td><td>' + money(member.payoutAfterPapoRepayment) + '</td>' : '') +
+    '<td>' + money(member.otherDeductions) +
     '</td><td>' + money(member.balanceToCollect) + '</td><td>' + money(member.netPayout) + '</td></tr>',
   ).join('');
   return '<!doctype html><html lang="sw"><head><meta charset="utf-8"><title>Ripoti ya kufunga Kikoba</title>' +
@@ -37,6 +40,6 @@ export function cycleReportHtml(report: CycleReport) {
     '<h1>Ripoti ya kufunga Kikoba</h1><h2>' + escapeHtml(report.groupName || 'Kikoba') + '</h2><p>' +
     date(report.startedAt) + ' hadi ' + date(report.closedAt) + '</p><p>Faida ya kugawa: ' +
     money(report.result.distributableProfitPool) + ' | Matumizi: ' + money(report.result.totalExpenses) +
-    '</p><table><thead><tr><th>Mwanachama</th><th>Papo ya kurejesha</th><th>Fedha za kutoa baada ya marejesho</th><th>Makato mengine</th><th>Salio jingine la kulipa</th><th>Mgawo halisi</th></tr></thead><tbody>' +
+    '</p><table><thead><tr><th>Mwanachama</th>' + (showPapo ? '<th>Papo ya kurejesha</th><th>Fedha za kutoa baada ya marejesho</th>' : '') + '<th>Makato mengine</th><th>Salio jingine la kulipa</th><th>Mgawo halisi</th></tr></thead><tbody>' +
     rows + '</tbody></table><p>Alama ya — inaonyesha kiasi ambacho hakijahifadhiwa kwenye ripoti hii.</p></body></html>';
 }

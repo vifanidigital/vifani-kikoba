@@ -42,6 +42,7 @@ test('reminders use East African meeting days and a full calendar month for fine
   assert.deepEqual(meetingReminder(reminderDay(new Date('2026-11-30T05:00:00Z')), 4), { meeting: '2026-12-03', advance: true });
   assert.deepEqual(meetingReminder(reminderDay(new Date('2026-12-03T05:00:00Z')), 4), { meeting: '2026-12-03', advance: false });
   const imposed = new Date('2026-10-31T21:00:00Z');
-  assert.equal(pastFineMonth(imposed, reminderDay(new Date('2026-12-01T05:00:00Z'))), false);
+  assert.equal(pastFineMonth(imposed, reminderDay(new Date('2026-11-30T05:00:00Z'))), false);
+  assert.equal(pastFineMonth(imposed, reminderDay(new Date('2026-12-01T05:00:00Z'))), true);
   assert.equal(pastFineMonth(imposed, reminderDay(new Date('2026-12-02T05:00:00Z'))), true);
 });

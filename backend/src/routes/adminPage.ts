@@ -5,14 +5,27 @@ export const adminPage = `<!doctype html>
 :root{font:16px system-ui;color:#173b35;background:#eff6f2}
 *{box-sizing:border-box}
 body{margin:0}
-main{max-width:980px;margin:auto;padding:32px 20px}
+main{max-width:1240px;margin:auto;padding:28px 20px 48px}
+header{background:#123c36;color:#f2fff9;border-radius:22px;padding:clamp(20px,4vw,44px)}
+header small{color:#aee9d6;font-weight:750;letter-spacing:.04em}
+header p{margin:0;color:#d0efe3}
+#search{background:#fff;border:1px solid #cbdcd4;border-radius:14px;padding:12px}
+#results{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(460px,100%),1fr));gap:14px;margin-bottom:18px}
+.card:focus-within{border-color:#428675}
+.card h2{font-size:21px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #409884;outline-offset:2px}
+progress{width:100%;height:9px;accent-color:#18866d}
+.trial-info{font-size:13px;margin:0 0 4px;color:#526d63}
+.history{font-size:14px;margin-top:12px;overflow-wrap:anywhere}
+.history:empty{display:none}
+.actions button{font-size:14px}
 h1{font-size:clamp(28px,4vw,48px);margin:8px 0}
 p{line-height:1.5}
 .toolbar,.actions,form{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 input,select,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #a1b8b0}
 button{background:#125849;color:white;cursor:pointer}
 button.secondary{background:white;color:#125849}
-.card{background:white;border:1px solid #cbdcd4;border-radius:14px;padding:18px;margin:12px 0}
+.card{background:white;border:1px solid #cbdcd4;border-radius:14px;padding:18px;margin:0}
 .card h2{margin:0}
 dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px}
 dt{font-size:12px;color:#50665e}
@@ -37,7 +50,7 @@ button:disabled{opacity:.45;cursor:auto}
 <section id="overview" aria-label="Muhtasari wa usajili"></section>
 <form id="search"><input id="q" aria-label="Tafuta kikundi" placeholder="Jina au kitambulisho cha kikundi">
 <select id="filter" aria-label="Hali ya kikundi"><option value="">Hali zote</option><option value="ACTIVE">Imelipiwa</option><option value="TRIAL">Majaribio</option><option value="EXPIRING">Inaisha ndani ya siku 7</option><option value="EXPIRED">Muda umeisha</option><option value="SUSPENDED">Imesimamishwa</option></select>
-<button>Tafuta</button><button type="button" id="reset" class="secondary">Ondoa vichujio</button></form>
+<button>Tafuta</button><button type="button" id="refresh" class="secondary">Sasisha</button><button type="button" id="reset" class="secondary">Ondoa vichujio</button></form>
 <p id="status" class="status" role="status"></p><section id="results" aria-label="Vikundi"></section>
 <div class="toolbar"><button id="prev" class="secondary" disabled>Nyuma</button><span id="page"></span><button id="next" class="secondary" disabled>Mbele</button></div>
 <dialog id="payment"><form id="record"><h2 id="selected"></h2><label>Muda wa huduma<select id="period"><option value="1">Mwezi 1</option><option value="3">Miezi 3</option><option value="6">Miezi 6</option><option value="12">Mwaka 1</option><option value="24">Miaka 2</option><option value="custom">Chagua idadi ya miezi</option></select></label><label id="custom" hidden>Miezi (1–24)<input required id="months" type="number" min="1" max="24" value="1" disabled></label><label>Rejea ya malipo<input required id="reference" minlength="3" maxlength="100"></label><p id="total"></p><button id="save">Thibitisha malipo</button><button id="close" type="button" class="secondary">Funga</button><p id="error" class="status" role="status"></p></form></dialog>
@@ -54,7 +67,7 @@ button:disabled{opacity:.45;cursor:auto}
 const node=id=>document.getElementById(id);
 const endpoint='/admin';
 const status=node('status'); let page=1; let selected; let requestId=0; let monthlyPrice=10000;
-const labels={TRIAL:'Majaribio',ACTIVE:'Imelipiwa',EXPIRED:'Muda umeisha',SUSPENDED:'Imesimamishwa'};
+const labels={TRIAL:'Majaribio',ACTIVE:'Huduma hai',EXPIRED:'Muda umeisha',SUSPENDED:'Imesimamishwa'};
 function el(tag, text, cls) {
   const result = document.createElement(tag);
   if (text != null) result.textContent = text;
@@ -77,19 +90,62 @@ function action(label, handler) {
   button.onclick = handler;
   return button;
 }
+function trialTime(remaining){
+ if(remaining<=0)return 'Muda wa majaribio umeisha';
+ return remaining>=86400000 ? 'Siku '+Math.ceil(remaining/86400000)+' zimebaki' :
+   'Saa '+Math.ceil(remaining/3600000)+' zimebaki';
+}
 function render(group){
  const card=el('article',null,'card');card.append(el('h2',group.name),el('span',labels[group.access]||group.access,'pill '+group.access));
  const details=el('dl');for(const [label,value] of [['Kitambulisho',group.id],['Wanachama hai',group._count.members],['Lilianza',date(group.createdAt)],['Majaribio yanaisha',date(group.trialEndsAt)],['Huduma hadi',date(group.paidUntil)]]){
   const row=el('div');row.append(el('dt',label),el('dd',String(value)));details.append(row);
  }
  card.append(details);
+ if(group.access==='TRIAL'){
+  const start=Date.parse(group.createdAt), end=Date.parse(group.trialEndsAt);
+  const remaining=Math.max(0,end-Date.now());
+  const progress=el('progress');progress.max=Math.max(1,end-start);progress.value=Math.min(progress.max,remaining);
+  progress.setAttribute('aria-label','Muda uliobaki wa majaribio');
+  const countdown=el('p',trialTime(remaining),'trial-info');
+  countdown.dataset.ends=String(end);
+  card.append(countdown,progress);
+ }
  const controls=el('div',null,'actions');
  controls.append(action('Rekodi malipo',()=>{selected=group;node('selected').textContent='Rekodi malipo · '+group.name;node('record').reset();node('error').textContent='';updateTotal();node('payment').showModal();}));
  controls.append(action('Weka muda wa huduma',()=>openService(group)));
  const suspend=group.access!=='SUSPENDED';
  controls.append(action(suspend?'Simamisha':'Rejesha',async()=>{if(!confirm((suspend?'Simamisha ':'Rejesha ')+group.name+'?'))return;try{await api('/groups/'+group.id+'/status','PATCH',{suspended:suspend});if(node('filter').value) filterBy('');else await load();refreshOverview();}catch(e){status.textContent=e.message;}}));
- const history=el('div');controls.append(action('Historia ya malipo',async event=>{const button=event.currentTarget;if(history.childElementCount){history.replaceChildren();return;}button.disabled=true;try{const data=await api('/groups/'+group.id+'/payments');if(!data.payments.length){history.append(el('p','Hakuna malipo yaliyorekodiwa.'));return;}const list=el('ul');for(const payment of data.payments)list.append(el('li',payment.reference+' · '+money(payment.amount)+' · '+date(payment.recordedAt)+' · hadi '+date(payment.paidUntil)));history.append(list);}catch(e){status.textContent=e.message;}finally{button.disabled=false;}}));
- card.append(controls,history);return card;
+ const history=el('div',null,'history');
+ const auditLog=el('div',null,'history');
+ const smsLabel=group.access!=='ACTIVE' ? 'SMS · inahitaji huduma kamili' :
+  group.smsRemindersEnabled ? 'Zima SMS' : 'Washa SMS';
+ const sms=action(smsLabel,async()=>{
+  const enabled=!group.smsRemindersEnabled;
+  if(!confirm((enabled?'Washa SMS kwa ':'Zima SMS kwa ')+group.name+'?'))return;
+  sms.disabled=true;
+  try{await api('/groups/'+group.id+'/sms','PATCH',{enabled});await load();}
+  catch(error){status.textContent=error.message;sms.disabled=false;}
+ });
+ sms.disabled=group.access!=='ACTIVE';
+ controls.append(sms);
+ controls.append(action('Historia ya usimamizi',async event=>{
+  const button=event.currentTarget;
+  if(auditLog.childElementCount){auditLog.replaceChildren();return;}
+  button.disabled=true;
+  try{
+   const {events}=await api('/groups/'+group.id+'/audit');
+   const actions={PAYMENT:'Malipo yamerekodiwa',SERVICE_PERIOD:'Muda wa huduma umewekwa',SUSPEND:'Huduma imesimamishwa',RESUME:'Huduma imerejeshwa',SMS:'Mipangilio ya SMS imebadilishwa'};
+   const list=el('ul');
+   for(const entry of events){
+    const detail=entry.action==='SMS' ? (entry.details.enabled?' · Imewashwa':' · Imezimwa') :
+     entry.action==='PAYMENT' ? ' · '+money(entry.details.amount) :
+     entry.action==='SERVICE_PERIOD' ? ' · hadi '+date(entry.details.expiresAt) : '';
+    list.append(el('li',(actions[entry.action]||entry.action)+detail+' · '+date(entry.createdAt)));
+   }
+   auditLog.append(events.length?list:el('p','Hakuna mabadiliko mapya ya usimamizi.'));
+  }catch(error){status.textContent=error.message;}finally{button.disabled=false;}
+ }));controls.append(action('Historia ya malipo',async event=>{const button=event.currentTarget;if(history.childElementCount){history.replaceChildren();return;}button.disabled=true;try{const data=await api('/groups/'+group.id+'/payments');if(!data.payments.length){history.append(el('p','Hakuna malipo yaliyorekodiwa.'));return;}const list=el('ul');for(const payment of data.payments)list.append(el('li',payment.reference+' · '+money(payment.amount)+' · '+date(payment.recordedAt)+' · hadi '+date(payment.paidUntil)));history.append(list);}catch(e){status.textContent=e.message;}finally{button.disabled=false;}}));
+ card.append(controls,history,auditLog);return card;
 }
 function filterBy(value){
  node('filter').value=value;page=1;void load();
@@ -103,7 +159,11 @@ async function loadOverview(){
  });
  const revenue=el('div',null,'metric');
  revenue.append(el('span','Malipo yaliyorekodiwa ('+data.paymentCount+')'),el('strong',money(data.amount)));
- node('overview').replaceChildren(...cards,revenue);
+ const month=el('div',null,'metric');
+ month.append(el('span','Mapato ya mwezi huu'),el('strong',money(data.monthAmount)));
+ const members=el('div',null,'metric');
+ members.append(el('span','Wanachama hai'),el('strong',String(data.activeMembers)));
+ node('overview').replaceChildren(...cards,members,month,revenue);
 }
 async function load(){
  const request=++requestId;
@@ -123,6 +183,14 @@ async function load(){
 function refreshOverview(){void loadOverview().catch(error=>{node('overview').textContent=error.message;});}
 node('search').onsubmit=e=>{e.preventDefault();page=1;void load();};
 node('filter').onchange=()=>filterBy(node('filter').value);
+node('refresh').onclick=()=>{refreshOverview();void load();};
+setInterval(()=>{
+ for(const countdown of document.querySelectorAll('.trial-info[data-ends]')){
+  const remaining=Math.max(0,Number(countdown.dataset.ends)-Date.now());
+  countdown.textContent=trialTime(remaining);
+  if(countdown.nextElementSibling) countdown.nextElementSibling.value=remaining;
+ }
+},60000);
 node('reset').onclick=()=>{node('q').value='';filterBy('');};
 node('prev').onclick=()=>{page--;void load();};
 node('next').onclick=()=>{page++;void load();};

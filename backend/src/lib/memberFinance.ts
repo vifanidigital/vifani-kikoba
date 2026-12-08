@@ -28,7 +28,7 @@ export function topUpBalance(row: { status: string; fundedAmount: number | null;
 export async function loadMemberFinance(db: Prisma.TransactionClient, groupId: string, userId: string) {
   const where = { groupId, userId };
   const [group, member, shares, account, loans, topUps, fines, ledger, interestDebts] = await Promise.all([
-    db.group.findUniqueOrThrow({ where: { id: groupId }, select: { meetingDayOfWeek: true, hasPapo: true, mandatoryPapoAmount: true, shareOutFormula: true } }),
+    db.group.findUniqueOrThrow({ where: { id: groupId }, select: { meetingDayOfWeek: true, hasPapo: true, mandatoryPapoAmount: true, showMandatoryPapoInBalance: true, shareOutFormula: true } }),
     db.groupMember.findUnique({ where: { groupId_userId: where }, select: { isActive: true } }),
     db.shareRecord.findMany({ where, orderBy: { meetingDate: 'desc' } }),
     db.papoAccount.findUnique({ where: { userId_groupId: where }, select: { mandatoryBalance: true } }),
@@ -43,7 +43,8 @@ export async function loadMemberFinance(db: Prisma.TransactionClient, groupId: s
   const sharesCount = records.reduce((sum, row) => sum + row.sharesCount, 0);
   const sharesValue = records.reduce((sum, row) => sum + row.amountPaid, 0);
   const socialFundValue = records.reduce((sum, row) => sum + row.socialFundPaid, 0);
-  const papoMandatory = account?.mandatoryBalance ?? (member.isActive && group.hasPapo ? group.mandatoryPapoAmount : 0);
+  const papoMandatory = group.showMandatoryPapoInBalance
+    ? account?.mandatoryBalance ?? (member.isActive && group.hasPapo ? group.mandatoryPapoAmount : 0) : 0;
   const loanDebt = loans.reduce((sum, row) => sum + loanBalance(row, group.meetingDayOfWeek), 0);
   const papoTopUpDebt = topUps.reduce((sum, row) => sum + topUpBalance(row), 0);
   const papoInterestDebt = interestDebts.reduce((sum, row) => sum + row.amount, 0);
@@ -59,6 +60,7 @@ export async function loadMemberFinance(db: Prisma.TransactionClient, groupId: s
   const personalClaims = sharesValue + socialFundValue + papoMandatory + interestProfit + personalPapoRefundCents(Math.round(papoInterestPaid * 100), group.shareOutFormula) / 100;
   const totalDebt = loanDebt + papoTopUpDebt + papoInterestDebt + unpaidFines + papoMandatory;
   return {
+    showMandatoryPapo: group.showMandatoryPapoInBalance,
     shareOutFormula: group.shareOutFormula, sharesCount, sharesValue, socialFundValue, papoMandatory, loanDebt, papoTopUpDebt, papoInterestDebt, paidFines, unpaidFines,
     interestProfit, lateInterest, papoInterestPaid, personalClaims, totalDebt, netPersonalClaims: personalClaims - totalDebt,
     shares: records, fines, papoMandatoryBalance: papoMandatory, papoInterestTxs: ledger.filter(row => row.type === 'PAPO_INTEREST'),

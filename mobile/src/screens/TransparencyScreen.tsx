@@ -104,8 +104,10 @@ export default function TransparencyScreen() {
   const breakdown: [string, number][] = myEst ? [
     ['Hisa ulizochangia', myEst.myCapital],
     ['Michango yako ya Jamii', myEst.mySocialFund],
-    ['Papo ya lazima inayorudi kwako ukirejesha deni', myEst.myPapoMandatory],
-    ['Deni la Papo ya lazima la kurejesha wakati wa kufunga', -(myEst.myPapoMandatoryDebt ?? 0)],
+    ...(myEst.myPapoMandatory > 0 ? [
+      ['Papo ya lazima inayorudi kwako ukirejesha deni', myEst.myPapoMandatory],
+      ['Deni la Papo ya lazima la kurejesha wakati wa kufunga', -(myEst.myPapoMandatoryDebt ?? 0)],
+    ] as [string, number][] : []),
     ['Riba yako ya mkopo iliyolipwa kwa wakati', myEst.myOnTimeLoanInterest],
     ...(halfPapo || fullPapoRefund ? [[fullPapoRefund ? 'Riba yote ya Papo uliyolipa' : 'Nusu ya riba ya Papo uliyolipa', myEst.myPapoInterestRefund] as [string, number]] : []),
     ['Sehemu yako ya faida ya kikundi', myEst.estimatedProfitDividend],
@@ -211,6 +213,7 @@ export default function TransparencyScreen() {
           )}
           {activeTab === 'SHAREOUT' && currentFormula && isLeader && (
             <CycleManagement key={scope} canClose={role === 'CHAIRPERSON'} closedAt={shareOutData?.cycleClosedAt}
+              canExport={shareOutData?.canExportCycles ?? false} needsPapoReview={shareOutData?.needsPapoReview ?? false}
               preview={shareOutData?.closePreview} reload={async () => { await Promise.all([shareOut.reload(), expenseData.reload()]); }} />
           )}
           {panel.data != null && <>
@@ -244,7 +247,7 @@ export default function TransparencyScreen() {
                   <View className={'mb-4 rounded-2xl border p-4 ' + cardClass}>
                     <Text className={'font-bold ' + textMain}>{weighted ? 'Faida kwa uwiano wa hisa' : 'Faida inayogawanywa sawa'}</Text>
                     <Text className={'mb-3 mt-1 text-xs ' + textSub}>
-                      Hisa, Jamii, Papo ya lazima na riba ya mkopo iliyolipwa kwa wakati ni stahiki za mwanachama. {halfPapo ? 'Nusu ya riba ya Papo hurudi kwake, na nusu nyingine huingia kwenye faida ya kikundi.' : fullPapoRefund ? 'Kila mwanachama anarudishiwa riba yote ya Papo aliyolipa. Faini zilizolipwa na riba za mikopo mikubwa zilizochelewa hugawanywa sawa.' : 'Riba zote za Papo huingia kwenye faida ya kikundi.'}
+                      Hisa, Jamii{myEst.myPapoMandatory > 0 ? ', Papo ya lazima' : ''} na riba ya mkopo iliyolipwa kwa wakati ni stahiki za mwanachama. {halfPapo ? 'Nusu ya riba ya Papo hurudi kwake, na nusu nyingine huingia kwenye faida ya kikundi.' : fullPapoRefund ? 'Kila mwanachama anarudishiwa riba yote ya Papo aliyolipa. Faini zilizolipwa na riba za mikopo mikubwa zilizochelewa hugawanywa sawa.' : 'Riba zote za Papo huingia kwenye faida ya kikundi.'}
                     </Text>
                     {([
                       ...(!fullPapoRefund ? [[halfPapo ? 'Nusu ya riba za Papo za kikundi' : 'Riba zote za Papo', pool.papoInterestPool] as [string, number]] : []),

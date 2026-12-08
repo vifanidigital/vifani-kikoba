@@ -16,8 +16,10 @@ type Archive = { id: string; startedAt: string; closedAt: string };
 const money = (amount: number) => 'TZS ' + amount.toLocaleString('en-TZ');
 const date = (value: string) => new Date(value).toLocaleDateString('sw-TZ', { timeZone: 'Africa/Dar_es_Salaam' });
 
-export default function CycleManagement({ canClose, closedAt, preview, reload }: {
+export default function CycleManagement({ canClose, canExport, needsPapoReview, closedAt, preview, reload }: {
   canClose: boolean;
+  canExport: boolean;
+  needsPapoReview: boolean;
   closedAt?: string | null;
   preview?: { token: string; members: Member[] } | null;
   reload: () => Promise<void>;
@@ -104,6 +106,8 @@ export default function CycleManagement({ canClose, closedAt, preview, reload }:
         <TouchableOpacity disabled={busy} onPress={() => manage('restart')} className="mt-3 self-start rounded-xl bg-teal-700 px-4 py-3">
           <Text className="font-bold text-white">Anzisha mzunguko mpya</Text>
         </TouchableOpacity>
+      ) : canClose && needsPapoReview ? (
+        <Text className="mt-2 text-teal-100">Washa mwonekano wa Papo ya lazima kwenye dashboard ili kuhakiki marejesho kabla ya kufunga mzunguko.</Text>
       ) : canClose && preview ? (
         <>
           <TouchableOpacity disabled={busy} onPress={() => setExpanded(value => !value)} className="mt-3 self-start rounded-xl bg-teal-700 px-4 py-3">
@@ -114,7 +118,7 @@ export default function CycleManagement({ canClose, closedAt, preview, reload }:
               {byMemberName(preview.members, member => member.fullName).map(member => (
                 <View key={member.userId} className="mt-2 border-t border-teal-800 pt-2">
                   <Text className="font-bold text-white">{member.fullName}</Text>
-                  <Text className="text-teal-100">Papo ya kurejesha {money(member.myPapoMandatoryDebt)} · Fedha za kutoa baada ya marejesho {money(member.payoutAfterPapoRepayment)} · Mgawo halisi {money(member.netPayout)}</Text>
+                  <Text className="text-teal-100">Mgawo halisi {money(member.netPayout)}{member.myPapoMandatoryDebt > 0 ? ' · Papo ya kurejesha ' + money(member.myPapoMandatoryDebt) + ' · Fedha za kutoa baada ya marejesho ' + money(member.payoutAfterPapoRepayment) : ''}</Text>
                   {member.balanceToCollect > 0 ? <Text className="text-teal-100">Salio jingine la kulipa {money(member.balanceToCollect)}</Text> : null}
                 </View>
               ))}
@@ -128,8 +132,9 @@ export default function CycleManagement({ canClose, closedAt, preview, reload }:
       <Text className="mt-4 font-bold text-white">Ripoti za mizunguko</Text>
       {error ? <Text className="mt-2 text-teal-100">{error}</Text> : null}
       {!error && archives.length === 0 ? <Text className="mt-2 text-teal-100">Hakuna mzunguko uliofungwa.</Text> : null}
+      {archives.length > 0 && !canExport && <Text className="mt-2 text-teal-100">PDF za mizunguko zinapatikana kwenye kifurushi cha kulipia.</Text>}
       {archives.map(archive => (
-        <TouchableOpacity key={archive.id} disabled={busy} onPress={() => void exportPdf(archive.id)} className="mt-2 rounded-xl border border-teal-700 p-3">
+        <TouchableOpacity key={archive.id} disabled={busy || !canExport} onPress={() => void exportPdf(archive.id)} className="mt-2 rounded-xl border border-teal-700 p-3">
           <Text className="font-bold text-white">PDF · {date(archive.startedAt)} hadi {date(archive.closedAt)}</Text>
         </TouchableOpacity>
       ))}

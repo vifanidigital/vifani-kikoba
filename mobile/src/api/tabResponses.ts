@@ -26,6 +26,7 @@ export type PapoInterestPaymentRequest = z.infer<typeof papoInterestDebt> & { re
 
 export const parsePapo = z.looseObject({
   hasPapo: z.boolean(),
+  showMandatoryPapo: z.boolean().optional(),
   topUps: z.array(record),
   interestDebtTotal: z.number().optional(),
   totalDebt: z.number().optional(),
@@ -56,6 +57,9 @@ const cycleMember = z.object({
 const equalShareOut = z.object({
   calculation: z.enum(['KIKOBA_EQUAL_V1', 'KIKOBA_FULL_POOL_V1', 'VICOBA_SHARES_V1']),
   cycleClosedAt: z.string().nullish(),
+  showMandatoryPapo: z.boolean().optional(),
+  needsPapoReview: z.boolean().optional(),
+  canExportCycles: z.boolean().optional(),
   closePreview: z.object({ token: z.string(), members: z.array(cycleMember) }).nullish(),
   myEstimate: z.object({
     fullName: z.string(), myCapital: z.number(), mySocialFund: z.number(),
@@ -94,6 +98,7 @@ export const parseAuditLogs = z.object({
 }).parse;
 
 export const parseOffice = z.object({
+  features: z.object({ announcements: z.boolean() }).optional(),
   viewerRole: z.string().optional(),
   subscriptionAccess: z.enum(['TRIAL', 'ACTIVE', 'EXPIRED', 'SUSPENDED']).optional(),
   group: record.extend({

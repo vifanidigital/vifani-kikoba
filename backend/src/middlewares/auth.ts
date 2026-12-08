@@ -9,6 +9,7 @@ export interface AuthRequest extends Request {
     groupId: string;
     role: string;
     pinVersion?: number;
+    subscriptionAccess?: ReturnType<typeof subscriptionAccess>;
   };
 }
 
@@ -49,8 +50,10 @@ export const authenticateSaaS = async (req: AuthRequest, res: Response, next: Ne
     if (!membership?.isActive) return res.status(403).json({ error: 'Uanachama wako kwenye kikundi hiki si hai.', code: 'MEMBERSHIP_INACTIVE' });
     const access = subscriptionAccess(membership.group);
     const accountRecovery = req.method === 'POST' && req.baseUrl.endsWith('/members') && /^\/[^/]+\/pin-reset$/.test(req.path);
+    req.user!.subscriptionAccess = access;
+    const displayOnly = req.method === 'PATCH' && req.baseUrl.endsWith('/group') && req.path === '/mandatory-papo-balance-display';
     const isRead = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-    if (!isRead && !accountRecovery && membership.group.cycleClosedAt && !req.baseUrl.endsWith('/auth') && !(req.baseUrl.endsWith('/transparency') && req.path === '/cycles/restart')) {
+    if (!isRead && !accountRecovery && !displayOnly && membership.group.cycleClosedAt && !req.baseUrl.endsWith('/auth') && !(req.baseUrl.endsWith('/transparency') && req.path === '/cycles/restart')) {
       return res.status(409).json({ error: 'Mzunguko umefungwa. Mwenyekiti anaweza kuanzisha mzunguko mpya.', code: 'CYCLE_CLOSED' });
     }
     if (!isRead && !accountRecovery && !req.baseUrl.endsWith('/auth') && (access === 'EXPIRED' || access === 'SUSPENDED')) {
@@ -69,3 +72,10 @@ export const authenticateSaaS = async (req: AuthRequest, res: Response, next: Ne
 
 export const authenticateToken = authenticateSaaS;
 
+
+export function requirePaidPlan(req: AuthRequest, res: Response, next: NextFunction) {
+  if (req.user?.subscriptionAccess !== 'ACTIVE') {
+    return res.status(403).json({ error: 'Kipengele hiki kinapatikana kwenye kifurushi cha kulipia.', code: 'PAID_PLAN_REQUIRED' });
+  }
+  next();
+}

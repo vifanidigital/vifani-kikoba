@@ -37,7 +37,7 @@ export default function MemberFinanceSummary({ data, dark }: { data: Finance; da
     ['Riba ya Papo iliyolipwa', data.papoInterestPaid],
     ['Faida binafsi ya riba ya mkopo', data.interestProfit], ['Riba ya mkopo iliyoingia kwenye faida ya kikundi', data.lateInterest],
     ['Faini zilizolipwa', data.paidFines], ['Deni la mkopo mkubwa', data.loanDebt], ['Deni la Papo ya hiari', data.papoTopUpDebt],
-    ['Deni la Papo ya lazima', data.papoMandatory], ['Deni la riba ya Papo', data.papoInterestDebt],
+    ...(data.papoMandatory > 0 ? [['Deni la Papo ya lazima', data.papoMandatory] as [string, number]] : []), ['Deni la riba ya Papo', data.papoInterestDebt],
     ['Faini zinazodaiwa', data.unpaidFines], ['Jumla ya madeni', data.totalDebt], ['Stahiki binafsi kabla ya mgao wa faida', data.personalClaims],
   ];
   const debts = (entries: DebtEntry[]) => entries.map(row => ({

@@ -58,7 +58,7 @@ router.get('/status', authenticateToken, async (req: AuthRequest, res: Response)
 
     if (!group) return res.status(404).json({ error: 'Kikoba hakijapatikana.' });
 
-    const mandatoryBalance = group.hasPapo ? (papoAcc?.mandatoryBalance ?? group.mandatoryPapoAmount) : 0;
+    const mandatoryBalance = group.showMandatoryPapoInBalance && group.hasPapo ? (papoAcc?.mandatoryBalance ?? group.mandatoryPapoAmount) : 0;
     const rate = group.papoMeetingInterest || 0;
 
     // Hesabu ya Papo zote za hiari zilizo ACTIVE au zinazosubiri uhakiki wa marejesho
@@ -97,7 +97,7 @@ router.get('/status', authenticateToken, async (req: AuthRequest, res: Response)
     const topUpDebt = myTopUps.reduce((sum, row) => sum + topUpBalance(row), 0);
     res.json({
       interestDebtTotal,
-      totalDebt: (papoAcc?.mandatoryBalance ?? mandatoryBalance) + loanDebt + topUpDebt + interestDebtTotal + (unpaidFines._sum.amount ?? 0),
+      totalDebt: mandatoryBalance + loanDebt + topUpDebt + interestDebtTotal + (unpaidFines._sum.amount ?? 0),
       interestDebts: interestDebts.map(({ id, meetingDate, amount, requestId, reportedPaidAt, feedback }) => ({
         id, meetingDate: localDate(meetingDate), amount, pending: !!requestId,
         paidDate: reportedPaidAt && localDate(reportedPaidAt), feedback,
@@ -112,6 +112,7 @@ router.get('/status', authenticateToken, async (req: AuthRequest, res: Response)
       remainingTopUpCap,
       topUpPapoWeeks: group.topUpPapoWeeks,
       papoMeetingInterestRate: rate,
+      showMandatoryPapo: group.showMandatoryPapoInBalance,
       mandatoryBalance,
       activeTopUpPrincipal,
       activeTopUpTotalInterest,

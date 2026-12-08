@@ -31,6 +31,18 @@ export function personalPapoRefundCents(paidCents: number, formula: string = 'KI
   return formula === 'KIKOBA_EQUAL_V1' ? Math.floor(paidCents / 2) : 0;
 }
 
+export function withoutMandatoryPapo<T extends {
+  myPapoMandatory: number; myPapoMandatoryDebt: number; totalDeductions: number;
+  grossPayout: number; netPayout: number; payoutAfterPapoRepayment: number;
+}>(member: T): T {
+  return {
+    ...member, myPapoMandatory: 0, myPapoMandatoryDebt: 0,
+    totalDeductions: Math.round((member.totalDeductions - member.myPapoMandatoryDebt) * 100) / 100,
+    grossPayout: Math.round((member.grossPayout - member.myPapoMandatory) * 100) / 100,
+    payoutAfterPapoRepayment: member.netPayout,
+  };
+}
+
 export function calculateShareOut(input: ShareOutInput) {
   const timelyByUser = new Map<string, number>();
   const papoByUser = new Map<string, number>();

@@ -85,14 +85,14 @@ export default function DashboardScreen() {
   const meetingDay = ['Jumapili', 'Jumatatu', 'Jumanne', 'Jumatano', 'Alhamisi', 'Ijumaa', 'Jumamosi'][groupSettings?.meetingDayOfWeek];
   const groupId = activeGroup?.id;
   const userId = user?.id;
-  const loadDashboard = useCallback(async () => {
+  const loadDashboard = useCallback(async (skipCache = false) => {
     const version = ++requestVersion.current;
     setSyncing(true);
     setSyncError(false);
     const gId = groupId || 'default';
-    const cacheKey = `dashboard_${gId}_${userId || 'u'}`;
+    const cacheKey = `dashboard_visibility_${gId}_${userId || 'u'}`;
 
-    const cached = await getCachedData<any>(cacheKey) ?? await loadMeetingSnapshot<any>(cacheKey);
+    const cached = skipCache ? null : await getCachedData<any>(cacheKey) ?? await loadMeetingSnapshot<any>(cacheKey);
     if (version !== requestVersion.current) return;
     if (cached) {
       if (cached.summary) setSummary(cached.summary);
@@ -108,7 +108,7 @@ export default function DashboardScreen() {
       if (version !== requestVersion.current) return;
 
       const freshSummary = sumRes.data || {};
-      const freshGroup = setRes.data?.group ? { ...setRes.data.group, viewerRole: setRes.data.viewerRole } : null;
+      const freshGroup = setRes.data?.group ? { ...setRes.data.group, viewerRole: setRes.data.viewerRole, subscriptionAccess: setRes.data.subscriptionAccess } : null;
       const latestAnn = String(freshGroup?.announcement || '').trim();
       const revision = freshGroup?.announcementUpdatedAt ?? latestAnn;
 
@@ -199,10 +199,8 @@ export default function DashboardScreen() {
     if (savingPapoDisplay) return;
     setSavingPapoDisplay(true);
     try {
-      const groupId = activeGroup?.id;
-      const { data } = await apiClient.patch<{ showMandatoryPapoInBalance: boolean }>('/group/mandatory-papo-balance-display', { show: !showMandatoryPapo });
-      setGroupSettings((previous: { id?: string } | null) => previous?.id === groupId
-        ? { ...previous, showMandatoryPapoInBalance: data.showMandatoryPapoInBalance } : previous);
+      await apiClient.patch<{ showMandatoryPapoInBalance: boolean }>('/group/mandatory-papo-balance-display', { show: !showMandatoryPapo });
+      await loadDashboard(true);
     } catch (error) {
       const detail = isAxiosError(error) ? error.response?.data?.error : undefined;
       Alert.alert('Hitilafu', typeof detail === 'string' ? detail : 'Imeshindikana kubadili mwonekano wa salio la Papo.');
@@ -292,6 +290,11 @@ export default function DashboardScreen() {
         }
       >
         <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>
+          {groupSettings?.subscriptionAccess === 'TRIAL' && (
+            <Text className="mb-3 rounded-xl bg-teal-50 p-3 text-xs font-semibold text-teal-900">
+              Majaribio ya bure yanaisha {new Date(groupSettings.trialEndsAt).toLocaleDateString('sw-TZ', { timeZone: 'Africa/Dar_es_Salaam' })}. Huduma kamili ni TZS 10,000 kwa mwezi.
+            </Text>
+          )}
           {Boolean(announcement) && !announcementDismissed && expiredAnnouncement !== announcementRevision && (
             <View className="bg-amber-50 border border-amber-300 p-4 rounded-2xl mb-4 shadow-sm">
               <View className="flex-row items-start gap-2.5">
@@ -353,7 +356,7 @@ export default function DashboardScreen() {
             {Number(summary?.cashInHand) < 0 && <Text className="mt-2 text-xs text-amber-300">
               Rekodi zinaonyesha upungufu wa {formatMoney(Math.abs(Number(summary.cashInHand)))}. Linganisha na salio la benki au taslimu.
             </Text>}
-            {(canManagePapo || showMandatoryPapo) && (
+            {((canManagePapo && groupSettings?.hasPapo) || showMandatoryPapo) && (
               <View className="mt-4 rounded-2xl border border-slate-700 bg-slate-800/70 p-3">
                 <View className="flex-row items-center justify-between gap-3">
                   <View className="flex-1">
@@ -361,7 +364,7 @@ export default function DashboardScreen() {
                     <Text className="mt-0.5 text-xs text-slate-300">{showMandatoryPapo ? 'Imejumuishwa kwenye jumla' : 'Imetengwa kwenye jumla'}</Text>
                   </View>
                   {canManagePapo && (
-                    <TouchableOpacity accessibilityRole="switch" accessibilityLabel="Onyesha Papo ya lazima kwenye jumla"
+                    <TouchableOpacity accessibilityRole="switch" accessibilityLabel="Onyesha Papo ya lazima kwenye taarifa"
                       accessibilityState={{ checked: showMandatoryPapo, disabled: savingPapoDisplay || !groupSettings }}
                       onPress={() => void togglePapoBalance()} disabled={savingPapoDisplay || !groupSettings}
                       className="min-h-10 justify-center rounded-xl bg-teal-700 px-3">
@@ -416,7 +419,7 @@ export default function DashboardScreen() {
               </Text>
               <View className="mt-2 pt-2 border-t border-slate-200/20 space-y-1">
                 <Text className={`text-xs ${textSub}`}>Mkopo mkubwa · {formatMoney(summary?.myLoansDebt)}</Text>
-                <Text className={`text-xs ${textSub}`}>Papo ya lazima · {formatMoney(summary?.myMandatoryPapoDebt)}</Text>
+                {showMandatoryPapo && <Text className={`text-xs ${textSub}`}>Papo ya lazima · {formatMoney(summary?.myMandatoryPapoDebt)}</Text>}
                 <Text className={`text-xs ${textSub}`}>Riba ya Papo · {formatMoney(summary?.myPapoInterestDebt)}</Text>
                 <View>
                   <Text className={`text-[10px] ${textSub}`}>Deni la Papo Hiari:</Text>
@@ -467,10 +470,10 @@ export default function DashboardScreen() {
                   <Text className={`text-xs ${textSub}`}>1. Jumla ya Hisa Zote:</Text>
                   <Text className={`text-xs font-bold ${textMain}`}>{formatMoney(b.totalSharesValue)}</Text>
                 </View>
-                <View className="flex-row justify-between py-1.5 border-b border-slate-200/20">
+                {showMandatoryPapo && <View className="flex-row justify-between py-1.5 border-b border-slate-200/20">
                   <Text className={`text-xs ${textSub}`}>2. Mfuko wa Papo (Mtaji):</Text>
-                  <Text className={`text-xs font-bold ${textMain}`}>{showMandatoryPapo ? formatMoney(mandatoryPapo) : 'Imetengwa'}</Text>
-                </View>
+                  <Text className={`text-xs font-bold ${textMain}`}>{formatMoney(mandatoryPapo)}</Text>
+                </View>}
                 <View className="flex-row justify-between py-1.5 border-b border-slate-200/20">
                   <Text className={`text-xs ${textSub}`}>3. Mfuko wa Jamii:</Text>
                   <Text className={`text-xs font-bold ${textMain}`}>{formatMoney(b.totalSocialFund)}</Text>

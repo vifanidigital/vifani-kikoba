@@ -4,7 +4,7 @@ import { Router, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { z } from 'zod';
-import { authenticateToken, AuthRequest } from '../middlewares/auth';
+import { authenticateToken, requirePaidPlan, AuthRequest } from '../middlewares/auth';
 
 const router = Router();
 const LEADER_ROLES = ['CHAIRPERSON', 'SECRETARY', 'TREASURER'];
@@ -36,6 +36,10 @@ async function saveGroupChange(
     });
     return updated;
   });
+}
+
+function hideAnnouncement<T>(group: T) {
+  return { ...group, announcement: null, announcementPublishedAt: null, announcementExpiresAt: null, announcementUpdatedAt: null };
 }
 
 // 1. PATA TAARIFA ZA OFISI, SHERIA, KATIBA & ORODHA YA WANACHAMA (YENYE USIRI)
@@ -70,13 +74,18 @@ router.get('/settings', authenticateToken, async (req: AuthRequest, res: Respons
       joinedAt: m.joinedAt,
     }));
 
+    const access = subscriptionAccess(group);
+    const showAnnouncement = access === 'ACTIVE' &&
+      (role === 'CHAIRPERSON' || !group.announcementExpiresAt || group.announcementExpiresAt.getTime() > Date.now());
     res.json({
-      group: group.announcementExpiresAt && group.announcementExpiresAt.getTime() <= Date.now() && role !== 'CHAIRPERSON'
-        ? { ...group, announcement: null }
-        : group,
+      group: {
+        ...(showAnnouncement ? group : hideAnnouncement(group)),
+        mandatoryPapoAmount: group.showMandatoryPapoInBalance || role === 'CHAIRPERSON' ? group.mandatoryPapoAmount : 0,
+      },
       isLeader,
       viewerRole: role,
-      subscriptionAccess: subscriptionAccess(group),
+      subscriptionAccess: access,
+      features: { announcements: access === 'ACTIVE', cycleReports: access === 'ACTIVE', smsReminders: access === 'ACTIVE' && group.smsRemindersEnabled },
       directory,
     });
   } catch {
@@ -112,7 +121,7 @@ router.put('/constitution', authenticateToken, async (req: AuthRequest, res: Res
     const constitution = String(req.body.constitution || '').trim();
     const updated = await saveGroupChange(groupId, userId, { constitution }, 'Katiba imesasishwa.');
 
-    res.json({ message: 'Katiba ya kikoba imehifadhiwa kikamilifu!', group: updated });
+    res.json({ message: 'Katiba ya kikoba imehifadhiwa kikamilifu!', group: req.user!.subscriptionAccess === 'ACTIVE' ? updated : hideAnnouncement(updated) });
   } catch {
     res.status(500).json({ error: 'Imeshindikana kuhifadhi Katiba.' });
   }
@@ -175,7 +184,7 @@ router.put('/settings', authenticateToken, async (req: AuthRequest, res: Respons
       otherPenalty: b.otherPenalty !== undefined ? Number(b.otherPenalty) : undefined,
     }, 'Sheria na mipangilio ya kikundi imesasishwa.');
 
-    res.json({ message: 'Sheria na mipangilio vimehifadhiwa na kuanza kutumika kote!', group: updated });
+    res.json({ message: 'Sheria na mipangilio vimehifadhiwa na kuanza kutumika kote!', group: req.user!.subscriptionAccess === 'ACTIVE' ? updated : hideAnnouncement(updated) });
   } catch {
     res.status(500).json({ error: 'Imeshindikana kuhifadhi sheria.' });
   }
@@ -194,7 +203,7 @@ async function canManageAnnouncement(groupId: string, userId: string) {
   return membership?.isActive && membership.role === 'CHAIRPERSON';
 }
 
-router.put('/announcement', authenticateToken, async (req: AuthRequest, res: Response) => {
+router.put('/announcement', authenticateToken, requirePaidPlan, async (req: AuthRequest, res: Response) => {
   try {
     const { groupId, userId } = req.user!;
     if (!await canManageAnnouncement(groupId, userId)) {
@@ -234,7 +243,7 @@ router.put('/announcement', authenticateToken, async (req: AuthRequest, res: Res
   }
 });
 
-router.delete('/announcement', authenticateToken, async (req: AuthRequest, res: Response) => {
+router.delete('/announcement', authenticateToken, requirePaidPlan, async (req: AuthRequest, res: Response) => {
   try {
     const { groupId, userId } = req.user!;
     if (!await canManageAnnouncement(groupId, userId)) {

@@ -362,11 +362,13 @@ export default function WanachamaSheriaScreen() {
                 <View className={`mb-4 rounded-2xl border p-4 ${cardClass}`}>
                   <Text className={`mb-3 text-base font-bold ${textMain}`}>Usimamizi wa kikundi</Text>
                   <AddMemberForm key={scope} reload={loadOffice} />
+                  {panel.data.features?.announcements ? <>
                   <OfficeAction icon="megaphone-outline" label="Tangazo la kikundi" dark={isDark} selected={announcementScope === scope}
                     onPress={() => setAnnouncementScope(announcementScope === scope ? null : scope)} />
                   {announcementScope === scope && <View className="mt-3">
                     <GroupAnnouncementEditor key={scope} group={group} reload={loadOffice} />
                   </View>}
+                  </> : <Text className={`mt-3 text-xs ${textSub}`}>Matangazo ya kikundi yanapatikana kwenye kifurushi cha kulipia.</Text>}
                 </View>
               )}
               <View className="bg-slate-900 p-4 rounded-2xl mb-4 border border-slate-800 shadow-sm">
@@ -498,14 +500,14 @@ export default function WanachamaSheriaScreen() {
                         TZS {Number(group?.socialFundMin || 0).toLocaleString()} - {Number(group?.socialFundMax || 0).toLocaleString()}
                       </Text>
                     </View>
-                    <View className="flex-row justify-between py-1.5 border-b border-slate-200/20">
+                    {group?.showMandatoryPapoInBalance === true && <View className="flex-row justify-between py-1.5 border-b border-slate-200/20">
                       <Text className={`text-xs ${textSub}`}>Papo ya Lazima & Riba ya Kikao:</Text>
                       <Text className={`text-xs font-bold ${textMain}`}>
                         {group?.hasPapo
                           ? `Imewashwa (TZS ${Number(group?.mandatoryPapoAmount || 0).toLocaleString()} • ${group?.papoMeetingInterest || 0}%)`
                           : 'Imezimwa'}
                       </Text>
-                    </View>
+                    </View>}
                     <View className="flex-row justify-between py-1.5 border-b border-slate-200/20">
                       <Text className={`text-xs ${textSub}`}>Papo ya Hiari (Top-Up):</Text>
                       <Text className={`text-xs font-bold ${textMain}`}>

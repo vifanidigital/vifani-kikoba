@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { canonicalShares } from '../lib/memberFinance';
 import { currentLoanQuote, type RepaymentPlan } from '../lib/loanRepayment';
-import { calculateShareOut, shareOutFormulas, type ShareOutFormula } from '../lib/shareOut';
+import { calculateShareOut, withoutMandatoryPapo, shareOutFormulas, type ShareOutFormula } from '../lib/shareOut';
 import { createHash } from 'node:crypto';
 import { Router, Response, NextFunction } from 'express';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { authenticateToken, AuthRequest } from '../middlewares/auth';
+import { authenticateToken, requirePaidPlan, AuthRequest } from '../middlewares/auth';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -17,7 +17,7 @@ async function loadCycle(db: CycleDb, groupId: string) {
   const where = { groupId };
   const [group, memberships, shares, papoAccounts, fines, loans, topUps, expenses, transactions, terminations, ruleLogs, papoInterestDebts] = await Promise.all([
     db.group.findUnique({ where: { id: groupId }, select: {
-      id: true, name: true, groupType: true, meetingDayOfWeek: true, hasPapo: true, mandatoryPapoAmount: true,
+      id: true, name: true, groupType: true, meetingDayOfWeek: true, hasPapo: true, mandatoryPapoAmount: true, showMandatoryPapoInBalance: true,
       shareOutFormula: true, createdAt: true, cycleStartedAt: true, cycleClosedAt: true, historicalMeetingStart: true,
     } }),
     db.groupMember.findMany({ where, include: { user: { select: { fullName: true } } } }),
@@ -58,7 +58,7 @@ async function loadCycle(db: CycleDb, groupId: string) {
 
 const supported = (type: string) => ['KIKOBA', 'SHARES', 'VICOBA'].includes(type.trim().toUpperCase());
 const previewId = (cycle: NonNullable<Awaited<ReturnType<typeof loadCycle>>>) =>
-  createHash('sha256').update(JSON.stringify([cycle.formula, cycle.result, cycle.records.loans.map(row => row.id + row.status).sort(), cycle.records.topUps.map(row => row.id + row.status).sort()])).digest('hex');
+  createHash('sha256').update(JSON.stringify([cycle.formula, cycle.group.showMandatoryPapoInBalance, cycle.result, cycle.records.loans.map(row => row.id + row.status).sort(), cycle.records.topUps.map(row => row.id + row.status).sort()])).digest('hex');
 
 router.get('/share-out', authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
@@ -66,15 +66,21 @@ router.get('/share-out', authenticateToken, async (req: AuthRequest, res: Respon
     const cycle = await prisma.$transaction(tx => loadCycle(tx, groupId), { isolationLevel: 'RepeatableRead', timeout: 25000 });
     if (!cycle) return res.status(404).json({ error: 'Kikundi hakijapatikana.' });
     if (!supported(cycle.group.groupType)) return res.status(400).json({ error: 'Kanuni ya mgawo wa aina hii ya kikundi bado haijapatikana.' });
-    const myEstimate = cycle.result.membersPayout.find(member => member.userId === userId) ?? null;
+    const showMandatoryPapo = cycle.group.showMandatoryPapoInBalance;
+    const payouts = showMandatoryPapo ? cycle.result.membersPayout : cycle.result.membersPayout.map(withoutMandatoryPapo);
+    const myEstimate = payouts.find(member => member.userId === userId) ?? null;
+    const needsPapoReview = !showMandatoryPapo && cycle.result.membersPayout.some(member => member.myPapoMandatoryDebt > 0);
     const chair = role === 'CHAIRPERSON';
     res.json({
       ...cycle.result,
       membersPayout: myEstimate ? [myEstimate] : [],
       myEstimate,
+      showMandatoryPapo,
+      needsPapoReview: chair && needsPapoReview,
+      canExportCycles: req.user!.subscriptionAccess === 'ACTIVE',
       calculation: cycle.formula,
       cycleClosedAt: cycle.group.cycleClosedAt,
-      closePreview: chair && !cycle.group.cycleClosedAt ? { token: previewId(cycle), members: cycle.result.membersPayout } : null,
+      closePreview: chair && !cycle.group.cycleClosedAt ? { token: previewId(cycle), members: payouts } : null,
     });
   } catch (error) {
     console.error('Share-out calculation failed', error instanceof Prisma.PrismaClientKnownRequestError ? { code: error.code, column: error.meta?.column, table: error.meta?.table } : error instanceof Error ? error.name : 'Unknown');
@@ -111,12 +117,16 @@ router.get('/cycles', authenticateToken, async (req: AuthRequest, res) => {
   res.json({ archives });
 });
 
-router.get('/cycles/:id', authenticateToken, async (req: AuthRequest, res) => {
+router.get('/cycles/:id', authenticateToken, requirePaidPlan, async (req: AuthRequest, res) => {
   if (!LEADER_ROLES.includes(req.user!.role)) return res.sendStatus(403);
   const archive = await prisma.cycleArchive.findFirst({ where: { id: String(req.params.id), groupId: req.user!.groupId } });
   if (!archive) return res.status(404).json({ error: 'Kumbukumbu haikupatikana.' });
   const snapshot = archive.snapshot as unknown as NonNullable<Awaited<ReturnType<typeof loadCycle>>>;
-  res.json({ id: archive.id, startedAt: archive.startedAt, closedAt: archive.closedAt, groupName: snapshot.group.name, calculation: snapshot.formula ?? 'KIKOBA_EQUAL_V1', result: snapshot.result });
+  const group = await prisma.group.findUniqueOrThrow({ where: { id: req.user!.groupId }, select: { showMandatoryPapoInBalance: true } });
+  const showMandatoryPapo = group.showMandatoryPapoInBalance;
+  const result = showMandatoryPapo ? snapshot.result : { ...snapshot.result, membersPayout: snapshot.result.membersPayout.map(withoutMandatoryPapo) };
+  res.json({ id: archive.id, startedAt: archive.startedAt, closedAt: archive.closedAt, groupName: snapshot.group.name,
+    calculation: snapshot.formula ?? 'KIKOBA_EQUAL_V1', result, showMandatoryPapo });
 });
 
 router.post('/cycles/close', authenticateToken, async (req: AuthRequest, res) => {
@@ -128,6 +138,9 @@ router.post('/cycles/close', authenticateToken, async (req: AuthRequest, res) =>
     const cycle = await loadCycle(tx, groupId);
     if (!cycle || !supported(cycle.group.groupType)) throw new CycleConflict('Kikundi hiki hakina kanuni ya mgao.');
     if (cycle.group.cycleClosedAt) throw new CycleConflict('Mzunguko huu tayari umefungwa.');
+    if (!cycle.group.showMandatoryPapoInBalance && cycle.result.membersPayout.some(member => member.myPapoMandatoryDebt > 0)) {
+      throw new CycleConflict('Onyesha Papo ya lazima kwenye dashboard ili kuhakiki marejesho kabla ya kufunga mzunguko.');
+    }
     if ([...cycle.records.loans, ...cycle.records.topUps].some(row => row.status === 'PENDING' && (row.fundedAmount ?? 0) > 0)) {
       throw new CycleConflict('Malizia maombi yaliyopokea fedha kwa sehemu kabla ya kufunga mzunguko.');
     }

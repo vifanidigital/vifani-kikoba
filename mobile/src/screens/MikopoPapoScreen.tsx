@@ -213,7 +213,7 @@ export default function MikopoPapoScreen() {
           <View className="flex-1">
             <Text className="text-2xl font-extrabold text-white">Mikopo & Papo</Text>
             <Text className="text-teal-100 text-xs mt-1">
-              Dhibiti Papo ya lazima, Papo ya hiari na mikopo mikubwa
+              Simamia Papo na mikopo mikubwa
             </Text>
           </View>
           {panel.loading && (
@@ -278,12 +278,12 @@ export default function MikopoPapoScreen() {
                       </View>
                     </View>
 
-                    <View className="flex-row justify-between mt-2 pb-2.5 border-b border-slate-200/20">
+                    {papoData?.showMandatoryPapo === true && <View className="flex-row justify-between mt-2 pb-2.5 border-b border-slate-200/20">
                       <Text className={`text-xs ${textSub}`}>Papo ya Lazima:</Text>
                       <Text className={`font-bold text-xs ${textMain}`}>
                         TZS {Number(papoData?.mandatoryBalance || 0).toLocaleString()}
                       </Text>
-                    </View>
+                    </View>}
                     <View className="flex-row justify-between py-2.5 border-b border-slate-200/20">
                       <Text className={`text-xs ${textSub}`}>Papo za Hiari (Active):</Text>
                       <Text className="font-bold text-amber-600 text-xs">
