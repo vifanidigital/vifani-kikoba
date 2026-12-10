@@ -14,7 +14,6 @@ import {
   Linking,
   KeyboardAvoidingView,
   Keyboard,
-  Platform,
   Animated,
   LayoutAnimation,
   useWindowDimensions,
@@ -44,6 +43,12 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const [hasSavedBiometrics, setHasSavedBiometrics] = useState(false);
   const [showSocials, setShowSocials] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const loginScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const [fadeAnim] = useState(() => new Animated.Value(0));
@@ -240,17 +245,22 @@ export default function LoginScreen() {
   };
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
       className="flex-1 bg-slate-950"
     >
       <FormScrollView
         ref={loginScroll}
-        contentContainerStyle={{ paddingTop: insets.top + (compact ? 8 : 20), paddingBottom: insets.bottom + 10, paddingHorizontal: width < 360 ? 12 : 20 }}
-        contentContainerClassName="flex-grow"
+        contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: keyboardVisible || showSocials ? 'flex-start' : 'center',
+          paddingTop: insets.top + (compact || keyboardVisible ? 8 : 20),
+          paddingBottom: keyboardVisible ? 12 : insets.bottom + 12,
+          paddingHorizontal: width < 360 ? 12 : 20,
+        }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View className="items-center self-center w-full max-w-lg">
+        {!keyboardVisible && <View className="items-center self-center w-full max-w-lg">
           <Text className="text-2xl font-extrabold text-white tracking-tight">Vifani Jamii</Text>
           <Text className="text-xs text-teal-200 text-center">Vikoba na mifuko ya jamii</Text>
           {/* Kiashiria cha Hali ya Mtandao */}
@@ -264,12 +274,12 @@ export default function LoginScreen() {
               {serverReady === 'ONLINE' ? 'Mfumo Uko Tayari' : serverReady === 'OFFLINE' ? 'Muunganisho haupatikani' : 'Inaandaa muunganisho...'}
             </Text>
           </View>
-        </View>
+        </View>}
 
         {/* Kadi Kuu Inayoelea */}
         <Animated.View
-          style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }], padding: compact ? 14 : 20, marginTop: compact ? 10 : 18 }}
-          className="w-full max-w-lg self-center bg-white rounded-3xl border border-slate-100"
+          style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }], padding: compact || keyboardVisible ? 14 : 20, marginTop: keyboardVisible ? 0 : compact ? 10 : 18 }}
+          className="w-full max-w-md self-center bg-white rounded-3xl border border-teal-100 shadow-lg"
         >
           {mode === 'LOGIN' && (
             <>
@@ -474,7 +484,7 @@ export default function LoginScreen() {
         </Animated.View>
 
         {/* Sehemu ya Msaada & Kadi ya Mitandao ya Kijamii Iliyofichwa */}
-        <View className="mt-2 w-full max-w-lg self-center items-center">
+        {!keyboardVisible && <View className="mt-2 w-full max-w-lg self-center items-center">
           <View className="flex-row flex-wrap justify-center gap-x-2">
             <TouchableOpacity
               onPress={openSupportWhatsApp}
@@ -553,7 +563,7 @@ export default function LoginScreen() {
               </View>
             </View>
           )}
-        </View>
+        </View>}
       </FormScrollView>
     </KeyboardAvoidingView>
   );
