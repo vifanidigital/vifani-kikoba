@@ -1,3 +1,4 @@
+import { privacyPage } from './routes/privacyPage';
 import dataRequestRoutes from './routes/dataRequests';
 import { credentialRateLimit } from './middlewares/security';
 import express from 'express';
@@ -37,6 +38,10 @@ app.get('/', (req, res) => {
 });
 
 app.use('/admin', adminRoutes);
+app.get('/privacy', (_req, res) => {
+  res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+  res.type('html').send(privacyPage);
+});
 app.use('/account-deletion', dataRequestRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/group', groupRoutes);

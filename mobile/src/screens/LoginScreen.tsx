@@ -17,17 +17,20 @@ import {
   Platform,
   Animated,
   LayoutAnimation,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as Application from 'expo-application';
 import { Ionicons, FontAwesome5, FontAwesome6 } from '@expo/vector-icons';
-import { apiClient } from '../api/client';
+import { API_URL, apiClient } from '../api/client';
 import { isAxiosError } from 'axios';
 import { useAuth } from '../context/AuthContext';
 
 export default function LoginScreen() {
   const insets = useSafeAreaInsets();
+  const { height, width } = useWindowDimensions();
+  const compact = height - insets.top - insets.bottom < 740 || width < 360;
   const { signIn, unlockOffline } = useAuth();
 
   const [serverReady, setServerReady] = useState<'WARMING' | 'ONLINE' | 'OFFLINE'>('WARMING');
@@ -242,32 +245,16 @@ export default function LoginScreen() {
     >
       <FormScrollView
         ref={loginScroll}
-        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 40) }}
+        contentContainerStyle={{ paddingTop: insets.top + (compact ? 8 : 20), paddingBottom: insets.bottom + 10, paddingHorizontal: width < 360 ? 12 : 20 }}
         contentContainerClassName="flex-grow"
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Header ya Kisasa */}
-        <View
-          style={{ paddingTop: Math.max(insets.top + 16, 52) }}
-          className="bg-teal-900 pb-20 px-6 rounded-b-[42px] items-center border-b border-teal-700/50"
-        >
-          <View className="w-16 h-16 bg-teal-500/20 rounded-2xl items-center justify-center mb-3 border border-teal-400/40">
-            <Ionicons name="shield-checkmark" size={32} color="#5eead4" />
-          </View>
-          <Text className="text-3xl font-extrabold text-white tracking-tight">
-            Vifani Jamii
-          </Text>
-          <View className="mb-2 flex-row items-center justify-center gap-2">
-            <Ionicons name="people-circle-outline" size={24} color="#5eead4" />
-            <Text className="font-bold text-teal-100">Mfuko wa Jamii</Text>
-          </View>
-          <Text className="text-xs text-teal-200 mt-1.5 text-center font-medium px-4">
-            Vikoba • Michezo • Akiba & Mifuko ya Jamii
-          </Text>
-
+        <View className="items-center self-center w-full max-w-lg">
+          <Text className="text-2xl font-extrabold text-white tracking-tight">Vifani Jamii</Text>
+          <Text className="text-xs text-teal-200 text-center">Vikoba na mifuko ya jamii</Text>
           {/* Kiashiria cha Hali ya Mtandao */}
-          <View className="flex-row items-center gap-1.5 mt-3 bg-teal-950/70 px-3 py-1 rounded-full border border-teal-700/50">
+          <View className="flex-row items-center gap-1.5 mt-2 bg-teal-950/70 px-3 py-1 rounded-full border border-teal-700/50">
             <View
               className={`w-2 h-2 rounded-full ${
                 serverReady === 'ONLINE' ? 'bg-emerald-400' : 'bg-amber-400'
@@ -281,23 +268,20 @@ export default function LoginScreen() {
 
         {/* Kadi Kuu Inayoelea */}
         <Animated.View
-          style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}
-          className="mx-5 -mt-12 bg-white p-6 rounded-3xl shadow-xl border border-slate-100"
+          style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }], padding: compact ? 14 : 20, marginTop: compact ? 10 : 18 }}
+          className="w-full max-w-lg self-center bg-white rounded-3xl border border-slate-100"
         >
           {mode === 'LOGIN' && (
             <>
-              <Text className="text-lg font-extrabold text-slate-900 mb-1">Karibu Tena</Text>
-              <Text className="text-xs text-slate-500 mb-5">
-                Ingiza taarifa zako kufikia akaunti ya kikundi chako
-              </Text>
+              <Text className="text-lg font-extrabold text-slate-900 mb-2">Ingia kwenye akaunti</Text>
 
               <Text className="text-xs font-bold text-slate-700 mb-1.5 uppercase tracking-wider">
                 Namba ya Simu
               </Text>
-              <View className="flex-row items-center bg-slate-50 border border-slate-200 rounded-2xl px-3.5 mb-4">
+              <View className="flex-row items-center bg-slate-50 border border-slate-200 rounded-xl px-3 mb-2">
                 <Ionicons name="call-outline" size={20} color="#0f766e" />
                 <FormTextInput
-                  className="flex-1 py-3.5 px-3 text-base font-semibold text-slate-900"
+                  className="flex-1 min-h-12 py-2 px-3 text-base font-semibold text-slate-900"
                   placeholder="Mf. 0712345678"
                   placeholderTextColor="#94a3b8"
                   keyboardType="numeric"
@@ -315,10 +299,10 @@ export default function LoginScreen() {
               <Text className="text-xs font-bold text-slate-700 mb-1.5 uppercase tracking-wider">
                 PIN ya Siri
               </Text>
-              <View className="flex-row items-center bg-slate-50 border border-slate-200 rounded-2xl px-3.5 mb-2.5">
+              <View className="flex-row items-center bg-slate-50 border border-slate-200 rounded-xl px-3">
                 <Ionicons name="lock-closed-outline" size={20} color="#0f766e" />
                 <FormTextInput
-                  className="flex-1 py-3.5 px-3 text-base font-bold text-slate-900 tracking-widest"
+                  className="flex-1 min-h-12 py-2 px-3 text-base font-bold text-slate-900 tracking-widest"
                   placeholder="••••"
                   placeholderTextColor="#94a3b8"
                   keyboardType="numeric"
@@ -338,12 +322,9 @@ export default function LoginScreen() {
                 </TouchableOpacity>
               </View>
 
-              <TouchableOpacity onPress={() => Alert.alert('Umesahau PIN?', 'Wasiliana na uongozi wa kikundi au tumia Msaada wa Haraka. Urejeshaji wa PIN kwa SMS bado haujaunganishwa.')} className="self-end mb-6">
-                <Text className="text-teal-700 font-bold text-xs">Umesahau PIN?</Text>
-              </TouchableOpacity>
-
               <TouchableOpacity
-                className={`p-4 rounded-2xl items-center flex-row justify-center shadow-sm ${
+                accessibilityRole="button"
+                className={`mt-2 min-h-12 px-3 py-2 rounded-xl items-center flex-row justify-center shadow-sm ${
                   isLoginReady ? 'bg-teal-700' : 'bg-slate-200'
                 }`}
                 onPress={() => executeLogin(phone, pin)}
@@ -356,39 +337,32 @@ export default function LoginScreen() {
                   </View>
                 ) : (
                   <Text className={`text-base font-extrabold ${isLoginReady ? 'text-white' : 'text-slate-400'}`}>
-                    Ingia Kwenye Akaunti
+                    Ingia
                   </Text>
                 )}
               </TouchableOpacity>
 
-              {hasSavedBiometrics && (
-                <TouchableOpacity
-                  onPress={handleBiometricLogin}
-                  disabled={loading}
-                  className="mt-3.5 border border-teal-600/40 p-3.5 rounded-2xl flex-row items-center justify-center gap-2 bg-teal-50/80"
-                >
-                  <Ionicons name="finger-print" size={22} color="#0f766e" />
-                  <Text className="text-teal-900 font-bold text-xs">Ingia kwa Alama ya Kidole / Uso</Text>
+              <View className="flex-row flex-wrap justify-between items-center gap-x-2">
+                <TouchableOpacity accessibilityRole="button" onPress={() => switchMode('FORGOT')} disabled={loading} className="min-h-12 justify-center">
+                  <Text className="text-xs font-bold text-teal-700">Umesahau PIN?</Text>
                 </TouchableOpacity>
-              )}
-              <TouchableOpacity accessibilityRole="button" disabled={loading} onPress={handleOfflineUnlock}
-                className="mb-3 flex-row items-center justify-center gap-2 rounded-xl border border-teal-600/30 py-3">
-                <Ionicons name="cloud-offline-outline" size={18} color="#0f766e" />
-                <Text className="font-bold text-teal-700">Fungua bila intaneti</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity onPress={() => switchMode('FORGOT')} disabled={loading} className="mt-4 items-center">
-                <Text className="font-bold text-teal-700">Nimesahau PIN</Text>
-              </TouchableOpacity>
-              <View className="mt-6 pt-5 border-t border-slate-100 items-center">
-                <Text className="text-slate-500 text-xs mb-2">Huna kikundi kilichosajiliwa bado?</Text>
-                <TouchableOpacity
-                  onPress={() => router.push('/register')}
-                  className="bg-slate-900 px-5 py-3 rounded-xl flex-row items-center gap-2"
-                >
-                  <Ionicons name="add-circle-outline" size={18} color="#5eead4" />
-                  <Text className="text-white font-bold text-xs">Sajili Kikundi Kipya Sasa</Text>
+                <TouchableOpacity accessibilityRole="button" onPress={() => router.push('/register')} className="min-h-12 justify-center">
+                  <Text className="text-xs font-bold text-teal-700">Sajili kikundi</Text>
                 </TouchableOpacity>
+              </View>
+              <View className="flex-row flex-wrap items-center gap-x-3 border-t border-slate-100">
+                <TouchableOpacity accessibilityRole="button" disabled={loading} onPress={handleOfflineUnlock}
+                  className="min-h-12 flex-row items-center gap-1.5">
+                  <Ionicons name="cloud-offline-outline" size={17} color="#0f766e" />
+                  <Text className="text-xs font-bold text-teal-700">Fungua bila intaneti</Text>
+                </TouchableOpacity>
+                {hasSavedBiometrics && (
+                  <TouchableOpacity accessibilityRole="button" onPress={handleBiometricLogin} disabled={loading}
+                    className="min-h-12 flex-row items-center gap-1.5">
+                    <Ionicons name="finger-print" size={17} color="#0f766e" />
+                    <Text className="text-xs font-bold text-teal-700">Kidole / uso</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             </>
           )}
@@ -500,11 +474,11 @@ export default function LoginScreen() {
         </Animated.View>
 
         {/* Sehemu ya Msaada & Kadi ya Mitandao ya Kijamii Iliyofichwa */}
-        <View className="mt-7 px-6 items-center">
-          <View className="flex-row gap-3">
+        <View className="mt-2 w-full max-w-lg self-center items-center">
+          <View className="flex-row flex-wrap justify-center gap-x-2">
             <TouchableOpacity
               onPress={openSupportWhatsApp}
-              className="flex-row items-center gap-2 bg-emerald-600 px-4 py-2.5 rounded-full shadow-sm"
+              className="flex-row items-center gap-1.5 min-h-12 px-2 rounded-xl"
             >
               <FontAwesome5 name="whatsapp" size={16} color="#ffffff" />
               <Text className="text-white font-bold text-xs">Msaada wa Haraka</Text>
@@ -515,13 +489,18 @@ export default function LoginScreen() {
                 Keyboard.dismiss();
                 setShowSocials(!showSocials);
               }}
-              className="flex-row items-center gap-1.5 bg-slate-800 border border-slate-700 px-4 py-2.5 rounded-full"
+              className="flex-row items-center gap-1.5 min-h-12 px-2 rounded-xl"
             >
               <Ionicons name="share-social-outline" size={16} color="#5eead4" />
               <Text className="text-teal-200 font-bold text-xs">
                 {showSocials ? 'Funga Kurasa' : 'Tufuate Vifani'}
               </Text>
             </TouchableOpacity>
+          <TouchableOpacity accessibilityRole="link" onPress={() => openSocialLink(API_URL.replace(/\/api$/, '') + '/privacy')}
+            className="min-h-12 justify-center px-2">
+            <Text className="text-xs font-semibold text-teal-200">Sera ya faragha</Text>
+          </TouchableOpacity>
+
           </View>
 
           {showSocials && (

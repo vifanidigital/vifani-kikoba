@@ -473,6 +473,10 @@ export default function UserSettingsScreen() {
             Vifani Jamii • Toleo la 1.0.0
           </Text>
         </Animated.View>
+        <TouchableOpacity accessibilityRole="link" className="mt-4 min-h-12 self-start justify-center px-4"
+          onPress={() => void Linking.openURL(API_URL.replace(/\/api$/, '') + '/privacy').catch(() => Alert.alert('Hitilafu', 'Sera ya faragha haijafunguka.'))}>
+          <Text className={`font-bold ${textSub}`}>Sera ya faragha</Text>
+        </TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" className="my-4 self-start rounded-xl border border-rose-500 px-4 py-3"
         onPress={() => void Linking.openURL(API_URL.replace(/\/api$/, '') + '/account-deletion').catch(() => Alert.alert('Hitilafu', 'Ukurasa wa ombi haujafunguka.'))}>
         <Text className="font-bold text-rose-600">Omba kufuta akaunti</Text>
