@@ -63,6 +63,11 @@ button:disabled{opacity:.45;cursor:auto}
 <p id="service-error" class="status" role="status"></p>
 <div class="actions"><button id="service-save">Washa huduma</button><button id="service-close" class="secondary" type="button">Funga</button></div>
 </form></dialog>
+<section class="card" style="margin-top:18px">
+<h2>Maombi ya kufuta akaunti</h2>
+<button type="button" id="load-deletions" class="secondary">Pakia maombi</button>
+<p id="deletion-status" role="status"></p><div id="deletion-list"></div>
+</section>
 <script>
 const node=id=>document.getElementById(id);
 const endpoint='/admin';
@@ -181,6 +186,28 @@ async function load(){
  }catch(error){if(request===requestId) status.textContent=error.message;}
 }
 function refreshOverview(){void loadOverview().catch(error=>{node('overview').textContent=error.message;});}
+async function loadDeletionRequests(){
+ const status=node('deletion-status'), list=node('deletion-list');
+ status.textContent='Inapakia maombi...';
+ try{
+  const {requests}=await api('/account-deletion-requests');
+  list.replaceChildren(...requests.map(request=>{
+   const card=el('article',null,'card');
+   card.append(el('strong',request.user.fullName),el('p',request.user.phone+' · '+date(request.createdAt)));
+   const remove=action('Kamilisha kufuta',async()=>{
+    if(!confirm('Futa akaunti hii? Hatua hii haiwezi kutenduliwa.'))return;
+    remove.disabled=true;
+    try{
+     const result=await api('/account-deletion-requests/'+encodeURIComponent(request.userId)+'/complete','POST',{confirmed:true});
+     card.remove();status.textContent=result.message;
+    }catch(error){status.textContent=error.message;remove.disabled=false;}
+   });
+   card.append(remove);return card;
+  }));
+  status.textContent=requests.length?requests.length+' maombi':'Hakuna ombi linalosubiri.';
+ }catch(error){status.textContent=error.message;}
+}
+node('load-deletions').onclick=()=>void loadDeletionRequests();
 node('search').onsubmit=e=>{e.preventDefault();page=1;void load();};
 node('filter').onchange=()=>filterBy(node('filter').value);
 node('refresh').onclick=()=>{refreshOverview();void load();};

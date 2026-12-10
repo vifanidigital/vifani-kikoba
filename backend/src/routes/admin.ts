@@ -210,17 +210,54 @@ router.patch('/groups/:id/status', async (req, res) => {
   res.json({ message: 'Hali ya kikundi imesasishwa.' });
 });
 
-router.use((error: unknown, _req: unknown, res: import('express').Response, _next: import('express').NextFunction) => {
-  console.error('Admin request failed', error instanceof Prisma.PrismaClientKnownRequestError ? error.code : error instanceof Error ? error.name : 'Unknown');
-  res.status(500).json({ error: 'Seva imeshindwa kupakia taarifa. Jaribu tena.' });
-});
-
 router.get('/account-deletion-requests', async (_req, res) => {
   const requests = await prisma.accountDeletionRequest.findMany({
     orderBy: { createdAt: 'asc' }, take: 100,
     select: { userId: true, createdAt: true, user: { select: { fullName: true, phone: true } } },
   });
   res.json({ requests });
+});
+
+router.post('/account-deletion-requests/:id/complete', async (req, res) => {
+  if (req.body?.confirmed !== true) return res.status(400).json({ error: 'Thibitisha kufuta akaunti.' });
+  const userId = String(req.params.id);
+  const outcome = await prisma.$transaction(async tx => {
+    const request = await tx.accountDeletionRequest.findUnique({
+      where: { userId },
+      select: { user: { select: {
+        memberships: { select: { groupId: true, role: true, isActive: true, group: { select: { loanQueue: true } } } },
+        _count: { select: {
+          shareRecords: true, papoAccounts: true, papoInterestDebts: true, papoTopUps: true,
+          loans: true, guaranteedLoans: true, fines: true, transactions: true,
+          terminationRequests: true, terminationVotes: true, loanAcks: true,
+        } },
+      } } },
+    });
+    if (!request) return 'MISSING';
+    if (request.user.memberships.some(row => row.isActive && row.role === 'CHAIRPERSON')) return 'LEADER';
+    if (Object.values(request.user._count).some(count => count > 0) ||
+      request.user.memberships.some(row => JSON.stringify(row.group.loanQueue)?.includes(userId))) return 'RECORDS';
+    const groupIds = request.user.memberships.map(row => row.groupId);
+    const [archives, approvals, expenses, logs, confirmations] = await Promise.all([
+      tx.cycleArchive.count({ where: { OR: [{ groupId: { in: groupIds } }, { closedBy: userId }] } }),
+      tx.loanApproval.count({ where: { leaderId: userId } }),
+      tx.groupExpense.count({ where: { groupId: { in: groupIds } } }),
+      tx.ruleChangeLog.count({ where: { groupId: { in: groupIds } } }),
+      tx.papoInterestDebt.count({ where: { confirmedBy: userId } }),
+    ]);
+    if (archives || approvals || expenses || logs || confirmations) return 'RECORDS';
+    await tx.user.delete({ where: { id: userId } });
+    return 'DELETED';
+  }, { isolationLevel: 'Serializable' });
+  if (outcome === 'MISSING') return res.status(404).json({ error: 'Ombi halipo au limeshughulikiwa.' });
+  if (outcome === 'LEADER') return res.status(409).json({ error: 'Hamisha uongozi wa kikundi kabla ya kukamilisha ombi.' });
+  if (outcome === 'RECORDS') return res.status(409).json({ error: 'Akaunti ina rekodi zinazohitaji ukaguzi wa uhifadhi. Ombi bado lipo kwenye orodha.' });
+  res.json({ message: 'Akaunti na ombi lake vimefutwa.' });
+});
+
+router.use((error: unknown, _req: unknown, res: import('express').Response, _next: import('express').NextFunction) => {
+  console.error('Admin request failed', error instanceof Prisma.PrismaClientKnownRequestError ? error.code : error instanceof Error ? error.name : 'Unknown');
+  res.status(500).json({ error: 'Seva imeshindwa kupakia taarifa. Jaribu tena.' });
 });
 
 export default router;
