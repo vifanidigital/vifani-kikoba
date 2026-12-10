@@ -50,7 +50,7 @@ async function main() {
         } });
       }
     }
-  }, { isolationLevel: 'Serializable' });
+  }, { isolationLevel: 'Serializable', maxWait: 10000, timeout: 30000 });
   console.log('Review group created. SMS is off and access is valid for 90 days.');
 }
 

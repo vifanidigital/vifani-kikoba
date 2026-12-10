@@ -248,7 +248,7 @@ router.post('/account-deletion-requests/:id/complete', async (req, res) => {
     if (archives || approvals || expenses || logs || confirmations) return 'RECORDS';
     await tx.user.delete({ where: { id: userId } });
     return 'DELETED';
-  }, { isolationLevel: 'Serializable' });
+  }, { isolationLevel: 'Serializable', maxWait: 10000, timeout: 30000 });
   if (outcome === 'MISSING') return res.status(404).json({ error: 'Ombi halipo au limeshughulikiwa.' });
   if (outcome === 'LEADER') return res.status(409).json({ error: 'Hamisha uongozi wa kikundi kabla ya kukamilisha ombi.' });
   if (outcome === 'RECORDS') return res.status(409).json({ error: 'Akaunti ina rekodi zinazohitaji ukaguzi wa uhifadhi. Ombi bado lipo kwenye orodha.' });
